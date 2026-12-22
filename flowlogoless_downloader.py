@@ -13,6 +13,7 @@ Optional but recommended: ffmpeg (MP3 conversion, HD merging, the Converter page
 from __future__ import annotations
 
 import base64
+import hashlib
 import http.server
 import json
 import os
@@ -32,6 +33,7 @@ from pathlib import Path
 
 APP_TITLE = "Flowlogoless Downloader"
 APP_VERSION = "2.0"
+UPDATE_REPO = ""  # "owner/name" on GitHub; the GitHub build fills this and the version number in
 FROZEN = getattr(sys, "frozen", False)  # True when running as a packaged .exe/.app
 SPEED_URL = "https://speed.cloudflare.com"  # used by the Speed Test page
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # keep ffmpeg from flashing a console on Windows
@@ -218,6 +220,15 @@ def fetch_image_data_url(url: str, limit: int = 6_000_000) -> tuple[str, bytes, 
         return f"data:{ctype};base64,{base64.b64encode(raw).decode('ascii')}", raw, ext
     except Exception:  # noqa: BLE001
         return None
+
+
+def version_tuple(v: str) -> tuple:
+    return tuple(int(n) for n in re.findall(r"\d+", v))
+
+
+def is_installed() -> bool:
+    """True when this copy came from Setup.exe (its uninstaller sits next to it)."""
+    return bool(FROZEN) and (Path(sys.executable).parent / "unins000.exe").is_file()
 
 
 def safe_name(text: str, limit: int = 120) -> str:
@@ -714,6 +725,7 @@ class Api:
         self._conv_busy = False
         self._speed_busy = False
         self._speed_cancel = threading.Event()
+        self._release = None
         self._fullscreen = False
         self._window = None  # the native app window, set in main()
         self._scan_browsers()
@@ -1329,6 +1341,58 @@ class Api:
         finally:
             self._conv_proc = None
             self._conv_busy = False
+
+    # ---- app updates (from this app's GitHub releases) ----------------------
+    def check_app_update(self) -> dict:
+        if not UPDATE_REPO:
+            return {"state": "off"}
+        try:
+            req = urllib.request.Request(f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest",
+                                         headers={"User-Agent": "FlowlogolessDownloader", "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                rel = json.loads(r.read())
+            latest = str(rel.get("tag_name") or "").lstrip("v")
+            if version_tuple(latest) <= version_tuple(APP_VERSION):
+                return {"state": "current"}
+            self._release = {"version": latest, "page": f"https://github.com/{UPDATE_REPO}/releases/latest",
+                             "asset": next((a for a in rel.get("assets") or [] if str(a.get("name")).endswith("Setup.exe")), None)}
+            self.log("INFO", f"Version {latest} is available")
+            return {"state": "new", "version": latest, "installed": is_installed()}
+        except Exception as e:  # noqa: BLE001
+            self.log("WARN", f"Couldn't check for updates: {clean_error(e)}")
+            return {"state": "error"}
+
+    def install_update(self) -> dict:
+        """Installed copy: download the new installer, check it, run it and close. Portable copy: open the download page."""
+        rel = self._release
+        if not rel:
+            return {"ok": False, "text": "No update to install."}
+        asset = rel.get("asset")
+        if not is_installed() or not asset:
+            os.startfile(rel["page"]) if os.name == "nt" else self._open(rel["page"])  # type: ignore[attr-defined]
+            return {"ok": True, "text": "The download page is open in your browser."}
+        try:
+            url = str(asset["browser_download_url"])
+            if not url.startswith(f"https://github.com/{UPDATE_REPO}/releases/download/"):
+                raise ValueError("unexpected download address")
+            dest = Path(tempfile.mkdtemp(prefix="flowlogoless_update_")) / "FlowlogolessSetup.exe"
+            digest = hashlib.sha256()
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "FlowlogolessDownloader"}), timeout=60) as r, open(dest, "wb") as f:
+                while chunk := r.read(1 << 20):
+                    f.write(chunk)
+                    digest.update(chunk)
+            if dest.stat().st_size != asset.get("size"):
+                raise ValueError("the download was incomplete")
+            if asset.get("digest") and asset["digest"] != "sha256:" + digest.hexdigest():
+                raise ValueError("the downloaded file failed its check")
+            # without this, the new app would think it is part of the old one that started the installer
+            env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
+            subprocess.Popen([str(dest), "/SILENT", "/CLOSEAPPLICATIONS"], env=env)
+            threading.Timer(1.0, self._window.destroy).start()
+            return {"ok": True, "text": "Installing the update…"}
+        except Exception as e:  # noqa: BLE001
+            self.log("ERROR", f"Update failed: {clean_error(e)}")
+            return {"ok": False, "text": f"Update failed: {clean_error(e)}"}
 
     # ---- speed test --------------------------------------------------------
     def speed_test(self) -> bool:
@@ -2046,6 +2110,7 @@ UI_HTML = r"""<!doctype html>
   .btn-s:focus-visible, .thead .alt:focus-visible { outline: 2px solid rgba(255,255,255,.75); outline-offset: 2px; }
 </style></head><body>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div id="upbar" hidden style="position:fixed;top:12px;right:12px;z-index:50;display:flex;gap:10px;align-items:center;padding:8px 10px 8px 14px;border-radius:12px;background:var(--panel);border:1px solid var(--line);font-size:12.5px"><span id="uptext"></span><button class="btn-w" id="upgo" type="button">Update now</button><button class="txtbtn" id="uplater" type="button">Later</button></div>
 
 <div class="about">
   <button id="menu" class="info-btn" type="button" aria-label="Open menu" aria-controls="drawer" aria-expanded="false" title="Menu (C)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
@@ -2140,7 +2205,7 @@ UI_HTML = r"""<!doctype html>
   </div>
   <div class="card sgrp">
     <div class="label">ABOUT</div>
-    <div class="row srow"><div>Flowlogoless Downloader<small id="ab-app">Early build, so things may change</small></div><span class="pill">alpha</span></div>
+    <div class="row srow"><div>Flowlogoless Downloader<small id="ab-app">Early build, so things may change</small></div><button class="btn-s" id="ab-check" type="button">Check for updates</button></div>
     <div class="row srow"><div>yt-dlp<small id="ab-yt">Version unknown</small></div><button class="btn-s" id="ab-upd" type="button">Update yt-dlp</button></div>
     <div class="row srow"><div>ffmpeg<small id="ab-ff">Checking…</small></div></div>
   </div>
@@ -2976,6 +3041,27 @@ $("lg-clear").onclick = () => { LOGS = []; call("clear_logs"); drawLogs(); };
 $("lg-copy").onclick = () => { const b = $("lg-copy"); copyText(LOGS.map(r => `${r.t}  ${r.l}  ${r.m}`).join("\n"), () => { b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1200); }); };
 
 /* =====================================================================
+   APP UPDATES
+   ===================================================================== */
+async function checkUpdate(manual) {
+  const r = await call("check_app_update"); if (!r) return;
+  if (r.state === "new") {
+    $("uptext").textContent = "Version " + r.version + " is available";
+    $("upgo").textContent = r.installed ? "Update now" : "Get it";
+    $("upbar").hidden = false;
+  } else if (manual) toast({ current: "You have the newest version.", off: "Update checks only work in the GitHub build.", error: "Couldn't check for updates." }[r.state], r.state === "current" ? "ok" : "warn");
+}
+$("ab-check").onclick = () => checkUpdate(true);
+$("uplater").onclick = () => { $("upbar").hidden = true; };
+$("upgo").onclick = async () => {
+  if (items.some(i => ACTIVE.includes(i.state)) && !confirm("Updating closes the app and stops your downloads. Continue?")) return;
+  const b = $("upgo"), label = b.textContent; b.disabled = true; b.textContent = "Downloading…";
+  const r = await call("install_update");
+  if (r) toast(r.text, r.ok ? "info" : "err");
+  if (!r || !r.ok || label === "Get it") { b.disabled = false; b.textContent = label; }
+};
+
+/* =====================================================================
    SPEED TEST PAGE
    ===================================================================== */
 let stBusy = false;
@@ -3060,6 +3146,7 @@ async function boot(api, demo) {
   setSwitch(login, !!s.login); setSwitch($("s-notify"), s.notify !== false); setSwitch($("s-over"), !!s.overwrite); setSwitch($("s-turbo"), !!s.turbo); setSwitch($("s-embed"), s.embed !== false);
   $("s-par").value = String(s.parallel || 3);
   syncBrowser(); refreshAbout(); drawPlh(); drawHist(); drawSaved(); drawLogs(); renderAll(); setCount(); renderPl();
+  if (!DEMO) checkUpdate(false);
   if (DEMO) toast("Preview mode: this is the design with sample data. Open the app to download for real.", "info");
 }
 
