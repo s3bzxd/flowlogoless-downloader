@@ -33,6 +33,49 @@ jobs:
           $deno = python -c "import deno; print(deno.find_deno_bin())"
           python -m PyInstaller --noconfirm --clean --onefile --windowed --name "Flowlogoless Downloader" --collect-all yt_dlp --collect-all webview --add-binary "ffmpeg.exe;." --add-binary "$deno;." --icon icon.ico flowlogoless_downloader.py
 
+      - name: Make the installer
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          $iscc = (Get-ChildItem "C:\Program Files*\Inno Setup*\ISCC.exe" | Select-Object -First 1).FullName
+          @'
+          [Setup]
+          AppId={{8F3C2A91-5D4E-4B7A-9C1F-2E6B7A0D4C58}
+          AppName=Flowlogoless Downloader
+          AppVersion=2.0
+          DefaultDirName={autopf}\Flowlogoless Downloader
+          DefaultGroupName=Flowlogoless Downloader
+          DisableProgramGroupPage=yes
+          PrivilegesRequired=lowest
+          OutputDir=installer
+          OutputBaseFilename=Flowlogoless Downloader Setup
+          SetupIconFile=icon.ico
+          UninstallDisplayIcon={app}\Flowlogoless Downloader.exe
+          Compression=lzma2
+          WizardStyle=modern
+
+          [Tasks]
+          Name: "desktopicon"; Description: "Create a desktop shortcut"
+
+          [Files]
+          Source: "dist\Flowlogoless Downloader.exe"; DestDir: "{app}"; Flags: ignoreversion
+
+          [Icons]
+          Name: "{group}\Flowlogoless Downloader"; Filename: "{app}\Flowlogoless Downloader.exe"
+          Name: "{autodesktop}\Flowlogoless Downloader"; Filename: "{app}\Flowlogoless Downloader.exe"; Tasks: desktopicon
+
+          [Run]
+          Filename: "{app}\Flowlogoless Downloader.exe"; Description: "Open Flowlogoless Downloader"; Flags: nowait postinstall skipifsilent
+          '@ | Set-Content setup.iss
+          & $iscc setup.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: flowlogoless-downloader-setup
+          path: "installer/Flowlogoless Downloader Setup.exe"
+          if-no-files-found: error
+
       - uses: actions/upload-artifact@v6
         with:
           name: flowlogoless-downloader-windows
