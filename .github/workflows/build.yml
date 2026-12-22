@@ -65,6 +65,7 @@ jobs:
           UninstallDisplayIcon={app}\Flowlogoless Downloader.exe
           Compression=lzma2
           WizardStyle=modern
+          ChangesAssociations=yes
 
           [Tasks]
           Name: "desktopicon"; Description: "Create a desktop shortcut"
