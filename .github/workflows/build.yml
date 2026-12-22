@@ -3,6 +3,9 @@ name: Build app
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write   # lets the build publish a release
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -25,6 +28,15 @@ jobs:
           Invoke-WebRequest https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip -OutFile ffmpeg.zip
           Expand-Archive ffmpeg.zip ffmpeg-temp
           Copy-Item (Get-ChildItem ffmpeg-temp -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName ffmpeg.exe
+
+      - name: Set the version and update address
+        shell: pwsh
+        run: |
+          $f = "flowlogoless_downloader.py"
+          $t = Get-Content $f -Raw -Encoding utf8
+          $t = $t.Replace('APP_VERSION = "2.0"', 'APP_VERSION = "2.0.${{ github.run_number }}"')
+          $t = $t.Replace('UPDATE_REPO = ""', 'UPDATE_REPO = "${{ github.repository }}"')
+          Set-Content $f $t -Encoding utf8 -NoNewline
 
       - name: Build the exe
         shell: pwsh
@@ -66,7 +78,9 @@ jobs:
 
           [Run]
           Filename: "{app}\Flowlogoless Downloader.exe"; Description: "Open Flowlogoless Downloader"; Flags: nowait postinstall skipifsilent
+          Filename: "{app}\Flowlogoless Downloader.exe"; Flags: nowait; Check: WizardSilent
           '@ | Set-Content setup.iss
+          (Get-Content setup.iss).Replace("AppVersion=2.0", "AppVersion=2.0.${{ github.run_number }}") | Set-Content setup.iss
           & $iscc setup.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -81,3 +95,10 @@ jobs:
           name: flowlogoless-downloader-windows
           path: "dist/Flowlogoless Downloader.exe"
           if-no-files-found: error
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v2.0.${{ github.run_number }}" "installer/Flowlogoless Downloader Setup.exe" "dist/Flowlogoless Downloader.exe" --title "Version 2.0.${{ github.run_number }}" --notes "New build" --latest
