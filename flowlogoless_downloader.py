@@ -1360,7 +1360,14 @@ class Api:
             return {"state": "new", "version": latest, "installed": is_installed()}
         except Exception as e:  # noqa: BLE001
             self.log("WARN", f"Couldn't check for updates: {clean_error(e)}")
-            return {"state": "error"}
+            code = getattr(e, "code", None)  # set for web errors
+            if code == 404:
+                why = "No release found. The GitHub repository must be public and have a published release."
+            elif code in (403, 429):
+                why = "GitHub is limiting requests right now. Try again in an hour."
+            else:
+                why = f"Couldn't check for updates: {clean_error(e)}"
+            return {"state": "error", "text": why}
 
     def install_update(self) -> dict:
         """Installed copy: download the new installer, check it, run it and close. Portable copy: open the download page."""
@@ -2110,7 +2117,6 @@ UI_HTML = r"""<!doctype html>
   .btn-s:focus-visible, .thead .alt:focus-visible { outline: 2px solid rgba(255,255,255,.75); outline-offset: 2px; }
 </style></head><body>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<div id="upbar" hidden style="position:fixed;top:12px;right:12px;z-index:50;display:flex;gap:10px;align-items:center;padding:8px 10px 8px 14px;border-radius:12px;background:var(--panel);border:1px solid var(--line);font-size:12.5px"><span id="uptext"></span><button class="btn-w" id="upgo" type="button">Update now</button><button class="txtbtn" id="uplater" type="button">Later</button></div>
 
 <div class="about">
   <button id="menu" class="info-btn" type="button" aria-label="Open menu" aria-controls="drawer" aria-expanded="false" title="Menu (C)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
@@ -2205,7 +2211,7 @@ UI_HTML = r"""<!doctype html>
   </div>
   <div class="card sgrp">
     <div class="label">ABOUT</div>
-    <div class="row srow"><div>Flowlogoless Downloader<small id="ab-app">Early build, so things may change</small></div><button class="btn-s" id="ab-check" type="button">Check for updates</button></div>
+    <div class="row srow"><div>Flowlogoless Downloader<small id="ab-app">Early build, so things may change</small><small id="ab-up" style="color:var(--green)"></small></div><button class="btn-s" id="ab-check" type="button">Check for updates</button></div>
     <div class="row srow"><div>yt-dlp<small id="ab-yt">Version unknown</small></div><button class="btn-s" id="ab-upd" type="button">Update yt-dlp</button></div>
     <div class="row srow"><div>ffmpeg<small id="ab-ff">Checking…</small></div></div>
   </div>
@@ -3043,22 +3049,24 @@ $("lg-copy").onclick = () => { const b = $("lg-copy"); copyText(LOGS.map(r => `$
 /* =====================================================================
    APP UPDATES
    ===================================================================== */
+let upState = null;   // the newer version found, if any
 async function checkUpdate(manual) {
-  const r = await call("check_app_update"); if (!r) return;
-  if (r.state === "new") {
-    $("uptext").textContent = "Version " + r.version + " is available";
-    $("upgo").textContent = r.installed ? "Update now" : "Get it";
-    $("upbar").hidden = false;
-  } else if (manual) toast({ current: "You have the newest version.", off: "Update checks only work in the GitHub build.", error: "Couldn't check for updates." }[r.state], r.state === "current" ? "ok" : "warn");
+  const b = $("ab-check"); b.disabled = true;
+  if (manual) b.textContent = "Checking…";
+  const r = await call("check_app_update");
+  b.disabled = false;
+  upState = r && r.state === "new" ? r : null;
+  b.textContent = upState ? (r.installed ? "Update now" : "Get update") : "Check for updates";
+  $("ab-up").textContent = upState ? "A new version is available" : "";
+  if (manual && r && !upState) toast({ current: "You have the newest version.", off: "Update checks only work in the GitHub build.", error: r.text }[r.state], r.state === "current" ? "ok" : "warn");
 }
-$("ab-check").onclick = () => checkUpdate(true);
-$("uplater").onclick = () => { $("upbar").hidden = true; };
-$("upgo").onclick = async () => {
+$("ab-check").onclick = async () => {
+  if (!upState) return checkUpdate(true);
   if (items.some(i => ACTIVE.includes(i.state)) && !confirm("Updating closes the app and stops your downloads. Continue?")) return;
-  const b = $("upgo"), label = b.textContent; b.disabled = true; b.textContent = "Downloading…";
+  const b = $("ab-check"), label = b.textContent; b.disabled = true; b.textContent = "Downloading…";
   const r = await call("install_update");
   if (r) toast(r.text, r.ok ? "info" : "err");
-  if (!r || !r.ok || label === "Get it") { b.disabled = false; b.textContent = label; }
+  if (!r || !r.ok || !upState.installed) { b.disabled = false; b.textContent = label; }
 };
 
 /* =====================================================================
@@ -3116,7 +3124,7 @@ $("set-open").onclick = () => call("open_folder", $("dir").value.trim());
 
 function refreshAbout() {
   $("ab-yt").textContent = "Version " + S.ytdlp + (S.frozen ? " · built into this app" : "");
-  $("ab-app").textContent = "Version " + (S.appVersion || "?") + " · early build, so things may change";
+  $("ab-app").textContent = "Alpha · early build, so things may change";
 }
 $("ab-upd").onclick = () => call("update_ytdlp");
 EV.update = p => {
