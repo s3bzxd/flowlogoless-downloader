@@ -33,7 +33,7 @@ from pathlib import Path
 
 APP_TITLE = "Flowlogoless Downloader"
 APP_VERSION = "0.0.1"  # change this for each new release
-UPDATE_REPO = ""  # "owner/name" on GitHub; the GitHub build fills this and the version number in
+UPDATE_REPO = "s3bzxd/flowlogoless-downloader"  # "owner/name" on GitHub; the GitHub build fills this and the version number in
 FROZEN = getattr(sys, "frozen", False)  # True when running as a packaged .exe/.app
 SPEED_URL = "https://speed.cloudflare.com"  # used by the Speed Test page
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # keep ffmpeg from flashing a console on Windows
