@@ -64,8 +64,8 @@ Fork this repository, open **Actions → Build app → Run workflow**, and the i
 To run from source (Python 3.9+):
 
 ```
-pip install yt-dlp pillow "pywebview>=6" deno
-python flowlogoless_downloader.py
+pip install -r requirements.txt
+python main.py
 ```
 
 Install ffmpeg as well for HD video, MP3 and the Converter.
