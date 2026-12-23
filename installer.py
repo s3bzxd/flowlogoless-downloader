@@ -86,6 +86,42 @@ class Bridge:
         threading.Timer(0.1, self._window.destroy).start()
 
 
+def update_args(args: list[str]) -> list[str]:
+    """The app's /SILENT arguments, changed so the core installer shows nothing and doesn't open the app."""
+    kept = [a for a in args if a.upper() not in ("/SILENT", "/VERYSILENT")]
+    return [str(CORE), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOLAUNCH=1", *kept]
+
+
+class Updater:
+    """What the update page can call."""
+
+    def __init__(self, args: list[str]):
+        self._args = args
+        self._window = None
+        self._busy = True  # stays True until the install ends, so the window can't be closed early
+        self.code = 1
+
+    def update(self) -> dict:
+        try:
+            self.code = subprocess.run(update_args(self._args), env=ENV).returncode
+        except OSError as e:
+            return {"ok": False, "text": f"The update couldn't start: {e}"}
+        finally:
+            self._busy = False
+        if self.code:
+            return {"ok": False, "text": f"The update failed (code {self.code}). Open the app and try again."}
+        return {"ok": True}
+
+    def finish(self) -> None:
+        try:
+            subprocess.Popen([os.path.join(default_dir(), f"{APP}.exe")], env=ENV)
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        threading.Timer(0.1, self._window.destroy).start()
+
+
 class Remover:
     """What the uninstall page can call."""
 
@@ -135,10 +171,10 @@ def uninstall_page() -> str:
     return html.replace("Ready to go", "Uninstalled").replace(">Install</button>", ">Uninstall</button>")
 
 
-def page(script: str = "setup.js") -> str:
+def page(script: str = "setup.js", template: str = "setup.html") -> str:
     icon = HERE / "icon.ico"
     data = base64.b64encode(icon.read_bytes()).decode("ascii") if icon.is_file() else ""
-    html = read("setup.html").replace("__CSS__", read("style.css")).replace("__LOGO__", f"data:image/x-icon;base64,{data}")
+    html = read(template).replace("__CSS__", read("style.css")).replace("__LOGO__", f"data:image/x-icon;base64,{data}")
     return html.replace("__JS__", read(script))
 
 
@@ -156,9 +192,27 @@ def dark_title_bar(window) -> None:
         pass
 
 
+def show_update(args: list[str]) -> None:
+    bridge = Updater(args)
+    try:
+        import webview
+        html = page("update.js", "update.html")
+        bridge._window = webview.create_window(f"Updating {APP}", html=html, js_api=bridge, width=560, height=360,
+                                               resizable=False, background_color="#07090E")
+        bridge._window.events.shown += lambda: dark_title_bar(bridge._window)
+        bridge._window.events.closing += lambda: not bridge._busy
+        webview.start(gui="edgechromium" if os.name == "nt" else None)
+    except Exception:  # noqa: BLE001  (no window possible: use the plain installer instead)
+        sys.exit(subprocess.run([str(CORE), *args], env=ENV).returncode)
+
+
 def main() -> None:
-    if any(a.upper() in ("/SILENT", "/VERYSILENT") for a in sys.argv[1:]):  # in-app update
+    flags = [a.upper() for a in sys.argv[1:]]
+    if "/VERYSILENT" in flags:  # scripted install: no window at all
         sys.exit(subprocess.run([str(CORE), *sys.argv[1:]], env=ENV).returncode)
+    if "/SILENT" in flags:  # in-app update
+        show_update(sys.argv[1:])
+        return
     removing = not CORE.is_file()  # this copy is Uninstall.exe
     if removing and "--from" not in sys.argv and getattr(sys, "frozen", False):
         # run from a temporary copy, so the app folder (and this file) can be deleted
