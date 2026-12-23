@@ -73,6 +73,7 @@ def find_ffmpeg() -> str | None:
     if FROZEN:
         candidates.append(Path(getattr(sys, "_MEIPASS", "")) / name)
         candidates.append(Path(sys.executable).parent / name)
+        candidates.append(Path(sys.executable).parent / "Extras" / name)  # where Setup.exe puts the tools
     else:
         candidates.append(Path(__file__).resolve().parent / name)
     for c in candidates:
@@ -87,7 +88,7 @@ HAS_FFMPEG = FFMPEG_PATH is not None
 def find_deno() -> str | None:
     """YouTube needs a JavaScript runtime to list all formats. Look for deno bundled, next to the app, or on PATH."""
     name = "deno.exe" if os.name == "nt" else "deno"
-    bases = [Path(getattr(sys, "_MEIPASS", "")), Path(sys.executable).parent] if FROZEN else [Path(__file__).resolve().parent]
+    bases = [Path(getattr(sys, "_MEIPASS", "")), Path(sys.executable).parent, Path(sys.executable).parent / "Extras"] if FROZEN else [Path(__file__).resolve().parent]
     found = next((str(b / name) for b in bases if (b / name).is_file()), None) or shutil.which("deno")
     if not found and not FROZEN:
         try:
@@ -227,8 +228,9 @@ def version_tuple(v: str) -> tuple:
 
 
 def is_installed() -> bool:
-    """True when this copy came from Setup.exe (its uninstaller sits next to it)."""
-    return bool(FROZEN) and (Path(sys.executable).parent / "unins000.exe").is_file()
+    """True when this copy came from Setup.exe (the uninstaller is beside it or one folder up, above Extras)."""
+    here = Path(sys.executable).parent
+    return bool(FROZEN) and any((d / "unins000.exe").is_file() for d in (here, here.parent))
 
 
 def safe_name(text: str, limit: int = 120) -> str:
@@ -2015,6 +2017,8 @@ UI_HTML = r"""<!doctype html>
   #plh-clear, #hi-clear { background: none; border: 0; padding: 4px 6px; color: var(--muted); }
   #plh-clear:hover, #hi-clear:hover { background: none; color: var(--text); text-decoration: underline; }
   .li.pick { cursor: pointer; }
+  .li .lt b.open { cursor: pointer; }
+  .li .lt b.open:hover { text-decoration: underline; }
   .li.pick:hover { background: rgba(255,255,255,.09); }
   .li .xbtn { width: 28px; height: 28px; padding: 0; display: grid; place-items: center; background: none; border: 0; color: var(--muted); border-radius: 8px; }
   .li .xbtn:hover { background: rgba(255,255,255,.12); color: var(--text); }
@@ -2433,6 +2437,11 @@ function item(title, sub, btns) {
   return d;
 }
 const XSVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+const DLSVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>';
+function iconBtn(svg, label, fn) {
+  const b = document.createElement("button"); b.type = "button"; b.className = "xbtn"; b.innerHTML = svg;
+  b.title = label; b.setAttribute("aria-label", label); b.onclick = fn; return b;
+}
 function when(ts) {
   if (!ts) return "";
   const d = new Date(ts), now = new Date(), day = 864e5;
@@ -3013,10 +3022,16 @@ function drawHist() {
   l.innerHTML = ""; $("hi-clear").textContent = "Clear " + tab.toLowerCase(); $("hi-clear").hidden = !rows.length;
   if (!rows.length) { l.innerHTML = '<div class="vempty">' + NONE[tab] + ' Finished downloads show up here.</div>'; return; }
   rows.forEach((r, i) => {
-    const btns = [["Download again", () => toDownload(r.url)]];
-    if (r.path) btns.push(["Show", () => call("show_file", r.path)]);
-    btns.push(["Remove", () => { rows.splice(i, 1); saveLists(); drawHist(); }]);
-    l.append(item(r.t, [r.d, when(r.ts)].filter(Boolean).join(" · "), btns));
+    const row = item(r.t, [r.d, when(r.ts)].filter(Boolean).join(" · "), []);
+    const name = row.querySelector("b");
+    if (r.path) {
+      name.className = "open"; name.title = "Show in folder"; name.tabIndex = 0; name.setAttribute("role", "button");
+      name.onclick = () => call("show_file", r.path);
+      name.onkeydown = e => { if (e.key === "Enter") name.onclick(); };
+    }
+    row.append(iconBtn(DLSVG, "Download again", () => toDownload(r.url)),
+               iconBtn(XSVG, "Remove", () => { rows.splice(i, 1); saveLists(); drawHist(); }));
+    l.append(row);
   });
 }
 $("hi-tabs").addEventListener("click", drawHist);
@@ -3025,7 +3040,12 @@ $("hi-clear").onclick = () => { S.lists.history[segHi.value()] = []; saveLists()
 function drawSaved() {
   const l = $("sv-list"); l.innerHTML = "";
   if (!S.lists.saved.length) { l.innerHTML = '<div class="vempty">No saved links yet.</div>'; return; }
-  S.lists.saved.forEach((u, i) => l.append(item(u, "Saved link", [["Download", () => toDownload(u)], ["Delete", () => { S.lists.saved.splice(i, 1); saveLists(); drawSaved(); }]])));
+  S.lists.saved.forEach((u, i) => {
+    const row = item(u, "Saved link", []);
+    row.append(iconBtn(DLSVG, "Download", () => toDownload(u)),
+               iconBtn(XSVG, "Delete", () => { S.lists.saved.splice(i, 1); saveLists(); drawSaved(); }));
+    l.append(row);
+  });
 }
 $("sv-add").onclick = () => {
   const v = $("sv-url").value.trim(); if (!v) { $("sv-url").focus(); return; }
