@@ -54,6 +54,12 @@ jobs:
           Copy-Item $deno deno.exe
           python -m PyInstaller --noconfirm --clean --onefile --windowed --name "Flowlogoless Downloader" --distpath dist-setup --collect-all yt_dlp --collect-all webview --icon icon.ico flowlogoless_downloader.py
 
+      - name: Build the uninstall window
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name "Uninstall" --distpath dist-uninstall --collect-all webview --add-data "icon.ico;." --icon icon.ico installer.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Make the installer
         shell: pwsh
         run: |
@@ -69,7 +75,7 @@ jobs:
           DisableProgramGroupPage=yes
           PrivilegesRequired=lowest
           OutputDir=installer
-          OutputBaseFilename=Flowlogoless Downloader Setup
+          OutputBaseFilename=core-setup
           SetupIconFile=icon.ico
           UninstallDisplayIcon={app}\Flowlogoless Downloader.exe
           Compression=lzma2
@@ -78,13 +84,18 @@ jobs:
 
           [Tasks]
           Name: "desktopicon"; Description: "Create a desktop shortcut"
+          Name: "startup"; Description: "Start with Windows"; Flags: unchecked
 
           [InstallDelete]
           ; the copy an earlier version put in Extras
           Type: files; Name: "{app}\Extras\Flowlogoless Downloader.exe"
+          ; remove shortcuts that were unticked this time
+          Type: files; Name: "{autodesktop}\Flowlogoless Downloader.lnk"; Tasks: not desktopicon
+          Type: files; Name: "{userstartup}\Flowlogoless Downloader.lnk"; Tasks: not startup
 
           [Files]
           Source: "dist-setup\Flowlogoless Downloader.exe"; DestDir: "{app}"; Flags: ignoreversion
+          Source: "dist-uninstall\Uninstall.exe"; DestDir: "{app}"; Flags: ignoreversion
           Source: "ffmpeg.exe"; DestDir: "{app}\Extras"; Flags: ignoreversion
           Source: "ffprobe.exe"; DestDir: "{app}\Extras"; Flags: ignoreversion
           Source: "deno.exe"; DestDir: "{app}\Extras"; Flags: ignoreversion
@@ -92,19 +103,41 @@ jobs:
           [Icons]
           Name: "{group}\Flowlogoless Downloader"; Filename: "{app}\Flowlogoless Downloader.exe"
           Name: "{autodesktop}\Flowlogoless Downloader"; Filename: "{app}\Flowlogoless Downloader.exe"; Tasks: desktopicon
+          Name: "{userstartup}\Flowlogoless Downloader"; Filename: "{app}\Flowlogoless Downloader.exe"; Tasks: startup
 
           [Run]
           Filename: "{app}\Flowlogoless Downloader.exe"; Description: "Open Flowlogoless Downloader"; Flags: nowait postinstall skipifsilent
-          Filename: "{app}\Flowlogoless Downloader.exe"; Flags: nowait; Check: WizardSilent
+          Filename: "{app}\Flowlogoless Downloader.exe"; Flags: nowait; Check: Relaunch
+
+          [Code]
+          procedure CurStepChanged(CurStep: TSetupStep);
+          begin
+            { make Windows Settings > Apps open our uninstall window }
+            if CurStep = ssPostInstall then
+              RegWriteStringValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F3C2A91-5D4E-4B7A-9C1F-2E6B7A0D4C58}_is1',
+                'UninstallString', '"' + ExpandConstant('{app}\Uninstall.exe') + '"');
+          end;
+
+          function Relaunch: Boolean;
+          begin
+            { after an in-app update; the setup window passes /NOLAUNCH=1 and opens the app itself }
+            Result := WizardSilent and (ExpandConstant('{param:NOLAUNCH|0}') = '0');
+          end;
           '@ | Set-Content setup.iss
           (Get-Content setup.iss).Replace("AppVersion=2.0", "AppVersion=2.0.${{ github.run_number }}") | Set-Content setup.iss
           & $iscc setup.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Build the setup window
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name "Flowlogoless Downloader Setup" --distpath final-setup --collect-all webview --add-binary "installer/core-setup.exe;." --add-data "icon.ico;." --icon icon.ico installer.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - uses: actions/upload-artifact@v6
         with:
           name: flowlogoless-downloader-setup
-          path: "installer/Flowlogoless Downloader Setup.exe"
+          path: "final-setup/Flowlogoless Downloader Setup.exe"
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v6
@@ -119,4 +152,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v2.0.${{ github.run_number }}" "installer/Flowlogoless Downloader Setup.exe" "dist/Flowlogoless Downloader.exe" --title "Version 2.0.${{ github.run_number }}" --notes "New build" --latest
+          gh release create "v2.0.${{ github.run_number }}" "final-setup/Flowlogoless Downloader Setup.exe" "dist/Flowlogoless Downloader.exe" --title "Version 2.0.${{ github.run_number }}" --notes "New build" --latest
