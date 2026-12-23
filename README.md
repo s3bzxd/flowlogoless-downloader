@@ -96,4 +96,4 @@ Only download content you own or have permission to save, and follow the terms o
 
 ## License
 
-[MIT](LICENSE). Bundled tools keep their own licenses, including a [GPL build of ffmpeg](https://github.com/yt-dlp/FFmpeg-Builds).
+[MIT](https://github.com/s3bzxd/flowlogoless-downloader/blob/main/.github/LICENSE). Bundled tools keep their own licenses, including a [GPL build of ffmpeg](https://github.com/yt-dlp/FFmpeg-Builds).
