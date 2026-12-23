@@ -2119,6 +2119,20 @@ UI_HTML = r"""<!doctype html>
   .abrow { display: flex; gap: 8px; align-items: center; }
   .btn-s:disabled { opacity: .5; cursor: default; }
   .btn-s:focus-visible, .thead .alt:focus-visible { outline: 2px solid rgba(255,255,255,.75); outline-offset: 2px; }
+
+  /* top tab bar (the menu), same colour as the window background */
+  .about, .scrim, .drawer .dh, .drawer a svg { display: none; }
+  .drawer, .drawer.open { top: 0; left: 0; right: 0; bottom: auto; width: auto; height: 46px; flex-direction: row; align-items: stretch; gap: 2px; padding: 0 12px; transform: none; visibility: visible; transition: none; background: var(--bg); border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .drawer a, .drawer .setbtn { width: auto; gap: 6px; padding: 3px 9px 0; border-radius: 0; border-bottom: 3px solid transparent; text-transform: uppercase; font-size: 13.5px; font-weight: 700; white-space: nowrap; color: #D5D9E0; }
+  .drawer a:hover, .drawer a.active, .drawer .setbtn:hover { background: none; color: #fff; }
+  .drawer a.active { border-bottom-color: #fff; }
+  .drawer .sbox { display: flex; margin: 0; padding: 0; border: 0; }
+  .drawer .setbtn.on::after { margin-left: 0; }
+  .navb { align-self: center; width: 28px; height: 28px; font-size: 18px; color: #D5D9E0; border-radius: 7px; flex: none; }
+  .navb:hover:not(:disabled) { background: rgba(255,255,255,.1); }
+  .navb:disabled { opacity: .3; cursor: default; }
+  #nav-fwd { margin-right: 10px; }
+  .view { top: 46px; padding-top: 24px; }
 </style></head><body>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
@@ -2126,7 +2140,8 @@ UI_HTML = r"""<!doctype html>
   <button id="menu" class="info-btn" type="button" aria-label="Open menu" aria-controls="drawer" aria-expanded="false" title="Menu (C)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
 </div>
 <div class="scrim" id="scrim"></div>
-<nav class="drawer" id="drawer" aria-label="Main menu" inert>
+<nav class="drawer" id="drawer" aria-label="Main menu">
+  <button class="navb" id="nav-back" type="button" aria-label="Back" title="Back" disabled>←</button><button class="navb" id="nav-fwd" type="button" aria-label="Forward" title="Forward" disabled>→</button>
   <div class="dh"><span>Menu</span><button id="menuclose" class="info-btn" type="button" aria-label="Close menu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <a href="#" class="active"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg>Download</a>
   <a href="#" class=""><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h13M3 12h13M3 18h7"/><path d="M19 8v9"/><circle cx="17" cy="17" r="2"/></svg>Playlists</a>
@@ -2381,7 +2396,7 @@ const segQ = makeSeg($("chips"), ["Best", "8K", "4K", "1440p", "1080p+", "1080p"
 
 /* ---------- scaling the 1219x686 layout to the window, fullscreen ---------- */
 const app = $("app");
-function fit() { const s = Math.min(innerWidth / 1219, innerHeight / 686); app.style.transform = `translate(-50%,-50%) scale(${s})`; }
+function fit() { const h = innerHeight - 46, s = Math.min(innerWidth / 1219, h / 686); app.style.top = 46 + h / 2 + "px"; app.style.transform = `translate(-50%,-50%) scale(${s})`; }
 addEventListener("resize", fit); fit();
 function toggleFs() {
   if (window.__FLOW__) { call("fullscreen"); return; }   // the app window
@@ -2396,19 +2411,7 @@ addEventListener("keydown", e => {
 });
 
 /* ---------- menu drawer and pages ---------- */
-const info = $("info"), menu = $("menu"), drawer = $("drawer"), scrim = $("scrim");
-function setMenu(o) {
-  drawer.classList.toggle("open", o); scrim.classList.toggle("open", o);
-  drawer.toggleAttribute("inert", !o); menu.setAttribute("aria-expanded", o);
-  if (o) drawer.querySelector("a").focus();
-  else if (document.activeElement && drawer.contains(document.activeElement)) menu.focus();
-}
-menu.onclick = e => { e.stopPropagation(); setMenu(!drawer.classList.contains("open")); };
-addEventListener("keydown", e => { if ((e.key === "c" || e.key === "C") && !e.ctrlKey && !e.metaKey && !e.altKey && !typing(e)) setMenu(!drawer.classList.contains("open")); });
-$("menuclose").onclick = () => setMenu(false);
-scrim.onclick = () => setMenu(false);
-addEventListener("keydown", e => { if (e.key === "Escape") { setMenu(false); if (window.__FLOW__) call("leave_fullscreen"); } });
-
+const info = $("info"), drawer = $("drawer");
 const VIEWS = { "Download": null, "Playlists": "playlists", "Converter": "converter", "History": "history", "Saved Links": "saved", "Speed Test": "speed", "Logs": "logs", "Settings": "settings" };
 let currentView = null;
 function showView(name) {
@@ -2421,11 +2424,17 @@ function showView(name) {
 drawer.querySelectorAll("a").forEach(a => a.addEventListener("click", e => {
   e.preventDefault();
   drawer.querySelector(".active")?.classList.remove("active"); a.classList.add("active");
-  showView(VIEWS[a.textContent.replace(/\d+$/, "").trim()]); setMenu(false);
+  showView(VIEWS[a.textContent.replace(/\d+$/, "").trim()]);
+  if (!navMoving && trail[at] !== a) { trail.splice(at + 1, Infinity, a); at++; }
+  syncNav();
 }));
+const trail = [drawer.querySelector("a")]; let at = 0, navMoving = false;
+function syncNav() { $("nav-back").disabled = at === 0; $("nav-fwd").disabled = at === trail.length - 1; }
+function step(n) { at += n; navMoving = true; trail[at].click(); navMoving = false; }
+$("nav-back").onclick = () => step(-1);
+$("nav-fwd").onclick = () => step(1);
 function toDownload(url) {
-  showView(null);
-  drawer.querySelectorAll("a").forEach((a, i) => a.classList.toggle("active", i === 0));
+  drawer.querySelector("a").click();
   if (url) { urlIn.value = url; urlIn.dispatchEvent(new Event("input", { bubbles: true })); }
 }
 
@@ -3272,6 +3281,23 @@ def _enable_dpi_awareness() -> None:
         pass
 
 
+def _paint_title_bar(window) -> None:
+    """Give the Windows title bar the app's background colour (Windows 11; Windows 10 gets the dark bar)."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        hwnd = wintypes.HWND(window.native.Handle.ToInt64())
+        set_attr = ctypes.windll.dwmapi.DwmSetWindowAttribute
+        # 20: dark mode, 35: title bar colour, 34: border colour (colours are written 0x00BBGGRR)
+        for attr, value in ((20, 1), (35, 0x000E0907), (34, 0x000E0907), (36, 0x00F8F4F2)):
+            v = ctypes.c_int(value)
+            set_attr(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v))
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def make_handler(api: Api, page: str, port: int):
     host_ok = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
@@ -3387,6 +3413,7 @@ def main() -> None:
 
     api._window = webview.create_window(APP_TITLE, f"http://127.0.0.1:{port}/", width=1280, height=780,
                                         min_size=(900, 560), background_color="#07090E", text_select=True)
+    api._window.events.shown += lambda: _paint_title_bar(api._window)
     try:
         # "edgechromium" stops Windows from silently falling back to the old Internet Explorer engine
         webview.start(gui="edgechromium" if os.name == "nt" else None)
