@@ -93,3 +93,7 @@ Install ffmpeg as well for HD video, MP3 and the Converter.
 ## Disclaimer
 
 Only download content you own or have permission to save, and follow the terms of the site you use. This project isn’t affiliated with YouTube, Steam or yt-dlp.
+
+## License
+
+[MIT](LICENSE). Bundled tools keep their own licenses, including a [GPL build of ffmpeg](https://github.com/yt-dlp/FFmpeg-Builds).
