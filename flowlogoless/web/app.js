@@ -813,14 +813,20 @@ $("ab-uninstall").onclick = async () => { const r = await call("uninstall_app");
    APP UPDATES
    ===================================================================== */
 let upState = null;   // the newer version found, if any
+let upTold = "";   // the version already announced
 async function checkUpdate(manual) {
-  const b = $("ab-check"); b.disabled = true;
+  const b = $("ab-check"); if (b.disabled) return;   // a check or an update is already running
+  b.disabled = true;
   if (manual) b.textContent = "Checking…";
   const r = await call("check_app_update");
   b.disabled = false;
   upState = r && r.state === "new" ? r : null;
   b.textContent = upState ? (r.installed ? "Update now" : "Get update") : "Check for updates";
   $("ab-up").textContent = upState ? "A new version is available" : "";
+  if (upState && upTold !== r.version) {
+    upTold = r.version;
+    toast(`Version ${r.version} is available. Open Settings to update.`, "info");   // fades by itself
+  }
   if (manual && r && !upState) toast({ current: "You have the newest version.", off: "Update checks only work in the GitHub build.", error: r.text }[r.state], r.state === "current" ? "ok" : "warn");
 }
 $("ab-check").onclick = async () => {
@@ -887,7 +893,7 @@ $("set-open").onclick = () => call("open_folder", $("dir").value.trim());
 
 function refreshAbout() {
   $("ab-yt").textContent = "Version " + S.ytdlp + (S.frozen ? " · built into this app" : "");
-  $("ab-app").textContent = "Alpha · early build, so things may change";
+  $("ab-app").textContent = "Alpha" + (S.appVersion ? " · " + S.appVersion : "");
 }
 $("ab-upd").onclick = () => call("update_ytdlp");
 EV.update = p => {
@@ -917,7 +923,7 @@ async function boot(api, demo) {
   setSwitch(login, !!s.login); setSwitch($("s-notify"), s.notify !== false); setSwitch($("s-over"), !!s.overwrite); setSwitch($("s-turbo"), !!s.turbo); setSwitch($("s-embed"), s.embed !== false);
   $("s-par").value = String(s.parallel || 3);
   syncBrowser(); refreshAbout(); drawKeys(); drawPlh(); drawHist(); drawSaved(); drawLogs(); renderAll(); setCount(); renderPl();
-  if (!DEMO) checkUpdate(false);
+  if (!DEMO) { checkUpdate(false); setInterval(() => checkUpdate(false), 60 * 60 * 1000); }   // at start, then hourly
   if (DEMO) toast("Preview mode: this is the design with sample data. Open the app to download for real.", "info");
 }
 
