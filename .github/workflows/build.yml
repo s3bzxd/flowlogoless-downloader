@@ -65,10 +65,12 @@ jobs:
         run: |
           python main.py --make-icon icon.ico
           $deno = python -c "import deno; print(deno.find_deno_bin())"
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name "Flowlogoless Downloader" --collect-all yt_dlp --collect-all webview --add-data "flowlogoless/web;flowlogoless/web" --add-binary "ffmpeg.exe;." --add-binary "ffprobe.exe;." --add-binary "$deno;." --icon icon.ico main.py
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --name "Flowlogoless Downloader" --collect-all yt_dlp --collect-all webview --add-data "flowlogoless/web;flowlogoless/web" --add-binary "ffmpeg.exe;." --add-binary "ffprobe.exe;." --add-binary "$deno;." --icon icon.ico main.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path "dist/Flowlogoless Downloader" -DestinationPath "Flowlogoless-Portable.zip" -Force
           # the installed version keeps the tools as separate files in Extras, so this exe leaves them out
           Copy-Item $deno deno.exe
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name "Flowlogoless Downloader" --distpath dist-setup --add-data "flowlogoless/web;flowlogoless/web" --collect-all yt_dlp --collect-all webview --icon icon.ico main.py
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --name "Flowlogoless Downloader" --distpath dist-setup --add-data "flowlogoless/web;flowlogoless/web" --collect-all yt_dlp --collect-all webview --icon icon.ico main.py
 
       - name: Build the uninstall window
         shell: pwsh
@@ -103,6 +105,8 @@ jobs:
           Name: "startup"; Description: "Start with Windows"; Flags: unchecked
 
           [InstallDelete]
+          ; old program files, so an update never mixes versions
+          Type: filesandordirs; Name: "{app}\_internal"
           ; the copy an earlier version put in Extras
           Type: files; Name: "{app}\Extras\Flowlogoless Downloader.exe"
           ; remove shortcuts that were unticked this time
@@ -110,7 +114,7 @@ jobs:
           Type: files; Name: "{userstartup}\Flowlogoless Downloader.lnk"; Tasks: not startup
 
           [Files]
-          Source: "dist-setup\Flowlogoless Downloader.exe"; DestDir: "{app}"; Flags: ignoreversion
+          Source: "dist-setup\Flowlogoless Downloader\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
           Source: "dist-uninstall\Uninstall.exe"; DestDir: "{app}"; Flags: ignoreversion
           Source: "ffmpeg.exe"; DestDir: "{app}\Extras"; Flags: ignoreversion
           Source: "ffprobe.exe"; DestDir: "{app}\Extras"; Flags: ignoreversion
@@ -159,7 +163,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: flowlogoless-downloader-windows
-          path: "dist/Flowlogoless Downloader.exe"
+          path: "Flowlogoless-Portable.zip"
           if-no-files-found: error
 
       - name: Publish the release
@@ -168,7 +172,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $files = "final-setup/Flowlogoless Downloader Setup.exe", "dist/Flowlogoless Downloader.exe"
+          $files = "final-setup/Flowlogoless Downloader Setup.exe", "Flowlogoless-Portable.zip"
           $title = "Alpha $env:APP_VERSION"
           # move the alpha tag to the code this build was made from
           git tag -f alpha $env:GITHUB_SHA
@@ -180,5 +184,5 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             gh release edit alpha --title $title --prerelease=false --latest
           } else {
-            gh release create alpha $files --title $title --notes "New build" --latest
+            gh release create alpha $files --title $title --notes="" --latest
           }
