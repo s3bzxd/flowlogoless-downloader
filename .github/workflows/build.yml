@@ -44,16 +44,17 @@ jobs:
           $t = Get-Content $f -Raw -Encoding utf8
           $start = [regex]::Match($t, 'APP_VERSION = "([^"]+)"').Groups[1].Value
           if (-not $start) { throw "APP_VERSION not found" }
-          # next number = highest published release + 1; each part goes 0-9 (0.0.9 -> 0.1.0)
+          # next number = highest published release + 1: 0.0.1 ... 0.0.9, 0.1.0 ... 9.9.9
           $n = [int]($start -replace '\.', '')
-          $tags = gh release list --limit 200 --json name,tagName --jq '.[] | .name, .tagName'
+          $names = gh release list --limit 200 --json name,tagName --jq '.[] | .name, .tagName'
           if ($LASTEXITCODE -ne 0) { throw "Couldn't read the releases" }
-          foreach ($tag in $tags) {
-            if ($tag -match '(?:^v|^Alpha )(\d)\.(\d)\.(\d)$') {
+          foreach ($name in $names) {
+            if ($name -match '(?:^v|^Alpha )(\d)\.(\d)\.(\d)$') {
               $next = [int]($Matches[1] + $Matches[2] + $Matches[3]) + 1
               if ($next -gt $n) { $n = $next }
             }
           }
+          if ($n -gt 999) { throw "9.9.9 is the last version" }
           $v = "{0}.{1}.{2}" -f [math]::Floor($n / 100), ([math]::Floor($n / 10) % 10), ($n % 10)
           $t = $t -replace 'APP_VERSION = "[^"]+"', "APP_VERSION = `"$v`""
           "APP_VERSION=$v" >> $env:GITHUB_ENV
@@ -182,7 +183,7 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload alpha $files --clobber
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            gh release edit alpha --title $title --prerelease=false --latest
+            gh release edit alpha --title $title --notes="" --prerelease=false --latest
           } else {
             gh release create alpha $files --title $title --notes="" --latest
           }
