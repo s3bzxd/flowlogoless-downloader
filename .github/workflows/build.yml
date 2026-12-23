@@ -46,10 +46,10 @@ jobs:
           if (-not $start) { throw "APP_VERSION not found" }
           # next number = highest published release + 1; each part goes 0-9 (0.0.9 -> 0.1.0)
           $n = [int]($start -replace '\.', '')
-          $tags = gh release list --limit 200 --json tagName --jq '.[].tagName'
+          $tags = gh release list --limit 200 --json name,tagName --jq '.[] | .name, .tagName'
           if ($LASTEXITCODE -ne 0) { throw "Couldn't read the releases" }
           foreach ($tag in $tags) {
-            if ($tag -match '^v(\d)\.(\d)\.(\d)$') {
+            if ($tag -match '(?:^v|^Alpha )(\d)\.(\d)\.(\d)$') {
               $next = [int]($Matches[1] + $Matches[2] + $Matches[3]) + 1
               if ($next -gt $n) { $n = $next }
             }
@@ -73,7 +73,7 @@ jobs:
       - name: Build the uninstall window
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name "Uninstall" --distpath dist-uninstall --collect-all webview --add-data "icon.ico;." --icon icon.ico installer.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name "Uninstall" --distpath dist-uninstall --collect-all webview --add-data "icon.ico;." --add-data "installer_web;installer_web" --icon icon.ico installer.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Make the installer
@@ -147,7 +147,7 @@ jobs:
       - name: Build the setup window
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name "Flowlogoless Downloader Setup" --distpath final-setup --collect-all webview --add-binary "installer/core-setup.exe;." --add-data "icon.ico;." --icon icon.ico installer.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name "Flowlogoless Downloader Setup" --distpath final-setup --collect-all webview --add-binary "installer/core-setup.exe;." --add-data "icon.ico;." --add-data "installer_web;installer_web" --icon icon.ico installer.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@v6
@@ -168,4 +168,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v$env:APP_VERSION" "final-setup/Flowlogoless Downloader Setup.exe" "dist/Flowlogoless Downloader.exe" --title "Alpha $env:APP_VERSION" --notes "New build" --latest
+          $files = "final-setup/Flowlogoless Downloader Setup.exe", "dist/Flowlogoless Downloader.exe"
+          $title = "Alpha $env:APP_VERSION"
+          # move the alpha tag to the code this build was made from
+          git tag -f alpha $env:GITHUB_SHA
+          git push -f origin refs/tags/alpha
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release view alpha *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload alpha $files --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release edit alpha --title $title --prerelease=false --latest
+          } else {
+            gh release create alpha $files --title $title --notes "New build" --latest
+          }
