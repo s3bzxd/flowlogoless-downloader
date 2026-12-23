@@ -58,7 +58,7 @@ jobs:
           $v = "{0}.{1}.{2}" -f [math]::Floor($n / 100), ([math]::Floor($n / 10) % 10), ($n % 10)
           $t = $t -replace 'APP_VERSION = "[^"]+"', "APP_VERSION = `"$v`""
           "APP_VERSION=$v" >> $env:GITHUB_ENV
-          $t = $t.Replace('UPDATE_REPO = ""', 'UPDATE_REPO = "${{ github.repository }}"')
+          $t = $t -replace 'UPDATE_REPO = "[^"]*"', 'UPDATE_REPO = "${{ github.repository }}"'
           Set-Content $f $t -Encoding utf8 -NoNewline
 
       - name: Build the exe
