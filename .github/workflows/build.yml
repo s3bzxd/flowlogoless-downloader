@@ -2,6 +2,11 @@ name: Build app
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish release (installed apps will offer this update)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # lets the build publish a release
@@ -109,6 +114,7 @@ jobs:
           if-no-files-found: error
 
       - name: Publish the release
+        if: ${{ inputs.publish }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
