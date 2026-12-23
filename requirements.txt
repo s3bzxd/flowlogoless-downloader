@@ -1,0 +1,4 @@
+yt-dlp[default]
+pillow
+pywebview>=6
+deno
