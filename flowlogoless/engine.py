@@ -5,15 +5,11 @@ from .browsers import installed_browsers
 from .config import APP_VERSION
 from .config import Cancelled
 from .config import DENO_PATH
-from .config import FFMPEG_PATH
 from .config import FROZEN
 from .config import HAS_FFMPEG
 from .config import Image
-from .config import NOWIN
 from .config import Paused
 from .config import RETRY_STRATEGIES
-from .config import SPEED_URL
-from .config import UPDATE_REPO
 from .config import yt_dlp
 from .helpers import _ANSI
 from .helpers import best_height
@@ -25,7 +21,6 @@ from .helpers import is_installed
 from .helpers import pick_thumbnail_url
 from .helpers import quality_label
 from .helpers import safe_name
-from .helpers import version_tuple
 from .options import build_options
 from .options import final_path
 from .store import DEFAULT_SETTINGS
@@ -34,20 +29,19 @@ from .store import default_folder
 from .tracks import describe_tracks
 from PIL import Image
 from pathlib import Path
-import base64
-import hashlib
 import json
 import os
 import queue
 import re
 import secrets
-import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-import urllib.request
+from .converter import ConverterMixin
+from .speedtest import SpeedTestMixin
+from .updater import UpdaterMixin
 
 
 # --------------------------------------------------------------------------
@@ -95,7 +89,7 @@ PP_TEXT = {"Merger": "Merging video and audio…", "ExtractAudio": "Converting a
            "EmbedThumbnail": "Adding the cover picture…", "Metadata": "Writing tags…", "EmbedSubtitle": "Adding subtitles…"}
 
 
-class Api:
+class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
     def __init__(self):
         self._clients: list[queue.Queue] = []
         self._clients_lock = threading.Lock()
@@ -601,134 +595,6 @@ class Api:
             self.log("ERROR", f"Thumbnail failed: {clean_error(e)}")
             self._job_event(jid, "error", text=f"Thumbnail failed: {clean_error(e)}")
 
-    # ---- converter -----------------------------------------------------------
-    def probe(self, path: str) -> dict | None:
-        """Name, size and one picture from a file the person chose (for the Converter preview)."""
-        try:
-            p = Path(path)
-            res = {"path": str(p), "name": p.name, "size": p.stat().st_size, "frame": None}
-        except OSError:
-            return None
-        if FFMPEG_PATH:
-            for seek in (["-ss", "1"], []):
-                try:
-                    r = subprocess.run([FFMPEG_PATH, "-v", "error", *seek, "-i", str(p), "-frames:v", "1", "-an",
-                                        "-vf", "scale=640:360:force_original_aspect_ratio=increase,crop=640:360",
-                                        "-f", "mjpeg", "-q:v", "3", "pipe:1"],
-                                       capture_output=True, timeout=30, creationflags=NOWIN)
-                    if r.returncode == 0 and r.stdout:
-                        res["frame"] = "data:image/jpeg;base64," + base64.b64encode(r.stdout).decode("ascii")
-                        break
-                except Exception:  # noqa: BLE001
-                    break
-        return res
-
-    def convert(self, spec: dict) -> None:
-        if self._conv_busy:
-            return
-        self._conv_busy = True
-        self._bg(self._convert, dict(spec or {}))
-
-    def conv_cancel(self) -> bool:
-        self._conv_cancel.set()
-        p = self._conv_proc
-        if p and p.poll() is None:
-            try:
-                p.terminate()
-            except Exception:  # noqa: BLE001
-                pass
-        return True
-
-    def _convert(self, spec: dict) -> None:
-        try:
-            self._convert_inner(spec)
-        finally:
-            self._conv_busy = False
-
-    def _convert_inner(self, spec: dict) -> None:
-        src = Path(spec.get("path") or "")
-        if not FFMPEG_PATH:
-            self._emit("conv", {"state": "error", "text": "The converter needs ffmpeg. Put ffmpeg.exe next to the app, or install ffmpeg."})
-            return
-        if not src.is_file():
-            self._emit("conv", {"state": "error", "text": "Choose a file first."})
-            return
-        fmt, q = spec.get("fmt") or "MP4", spec.get("quality") or "Best"
-        t = max(1, min(100, int(spec.get("custom") or 70))) / 100
-        table = {"Best": (18, 320), "High": (23, 192), "Medium": (28, 128), "Small": (33, 64)}
-        if q == "Custom":
-            crf, kb = round(36 - 18 * t), int(round((32 + 288 * t) / 8) * 8)
-        else:
-            crf, kb = table.get(q, table["Best"])
-        ext = fmt.lower()
-        if fmt == "MP4":
-            args = ["-c:v", "libx264", "-preset", "medium", "-crf", str(crf), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", f"{min(kb, 256)}k", "-movflags", "+faststart"]
-        elif fmt == "MKV":
-            args = ["-c:v", "libx264", "-preset", "medium", "-crf", str(crf), "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", f"{min(kb, 256)}k"]
-        elif fmt == "WebM":
-            args = ["-c:v", "libvpx-vp9", "-crf", str(min(63, crf + 6)), "-b:v", "0", "-row-mt", "1", "-c:a", "libopus", "-b:a", f"{min(kb, 256)}k"]
-        else:  # MP3
-            ext = "mp3"
-            args = ["-vn", "-c:a", "libmp3lame", "-b:a", f"{kb}k"]
-        outdir = Path(self._settings().get("folder") or default_folder()) if self._updir in src.parents else src.parent
-        outdir.mkdir(parents=True, exist_ok=True)
-        out = outdir / f"{src.stem} (converted).{ext}"
-        n = 2
-        while out.exists():
-            out = outdir / f"{src.stem} (converted {n}).{ext}"
-            n += 1
-        self._conv_cancel.clear()
-        self.log("INFO", f"Converting {src.name} to {fmt} ({q})")
-        self._emit("conv", {"state": "running", "pct": 0, "text": "Starting…"})
-        dur = 0.0
-        try:
-            r = subprocess.run([FFMPEG_PATH, "-i", str(src)], capture_output=True, text=True, timeout=30, creationflags=NOWIN)
-            m = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", r.stderr or "")
-            if m:
-                dur = int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3])
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            proc = subprocess.Popen([FFMPEG_PATH, "-y", "-v", "error", "-nostats", "-progress", "pipe:1", "-i", str(src), *args, str(out)],
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=NOWIN)
-            self._conv_proc = proc
-            last = 0.0
-            for line in proc.stdout or []:
-                m = re.match(r"out_time_(?:us|ms)=(\d+)", line.strip())
-                if m and dur:
-                    pct = min(99.0, int(m[1]) / 1_000_000 / dur * 100)
-                    if time.monotonic() - last > 0.25:
-                        last = time.monotonic()
-                        self._emit("conv", {"state": "running", "pct": round(pct, 1), "text": f"{int(pct)}%"})
-            err = (proc.stderr.read() if proc.stderr else "").strip()
-            proc.wait()
-            if self._conv_cancel.is_set():
-                try:
-                    out.unlink()
-                except OSError:
-                    pass
-                self.log("WARN", "Conversion cancelled")
-                self._emit("conv", {"state": "cancelled", "text": "Cancelled"})
-                return
-            if proc.returncode != 0:
-                try:
-                    out.unlink()
-                except OSError:
-                    pass
-                msg = (err.splitlines() or ["ffmpeg stopped with an error"])[-1][:200]
-                self.log("ERROR", f"Conversion failed: {msg}")
-                self._emit("conv", {"state": "error", "text": f"Conversion failed: {msg}"})
-                return
-            self.log("INFO", f"Conversion finished: {out.name}")
-            self._emit("conv", {"state": "done", "pct": 100, "path": str(out), "text": f"Saved {out.name}", "size": out.stat().st_size})
-            if self._settings().get("notify"):
-                self.beep()
-        except Exception as e:  # noqa: BLE001
-            self.log("ERROR", f"Conversion failed: {clean_error(e)}")
-            self._emit("conv", {"state": "error", "text": f"Conversion failed: {clean_error(e)}"})
-        finally:
-            self._conv_proc = None
-            self._conv_busy = False
 
     def uninstall_app(self) -> dict:
         """Open the uninstall window that Setup.exe put next to the app."""
@@ -741,168 +607,6 @@ class Api:
             return {"ok": False, "text": f"Couldn't open the uninstaller: {e}"}
         return {"ok": True}
 
-    # ---- app updates (from this app's GitHub releases) ----------------------
-    def check_app_update(self) -> dict:
-        if not UPDATE_REPO:
-            return {"state": "off"}
-        try:
-            req = urllib.request.Request(f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest",
-                                         headers={"User-Agent": "FlowlogolessDownloader", "Accept": "application/vnd.github+json"})
-            with urllib.request.urlopen(req, timeout=10) as r:
-                rel = json.loads(r.read())
-            latest = str(rel.get("tag_name") or "").lstrip("v")
-            if version_tuple(latest) <= version_tuple(APP_VERSION):
-                return {"state": "current"}
-            self._release = {"version": latest, "page": f"https://github.com/{UPDATE_REPO}/releases/latest",
-                             "asset": next((a for a in rel.get("assets") or [] if str(a.get("name")).endswith("Setup.exe")), None)}
-            self.log("INFO", f"Version {latest} is available")
-            return {"state": "new", "version": latest, "installed": is_installed()}
-        except Exception as e:  # noqa: BLE001
-            self.log("WARN", f"Couldn't check for updates: {clean_error(e)}")
-            code = getattr(e, "code", None)  # set for web errors
-            if code == 404:
-                why = "No release found. The GitHub repository must be public and have a published release."
-            elif code in (403, 429):
-                why = "GitHub is limiting requests right now. Try again in an hour."
-            else:
-                why = f"Couldn't check for updates: {clean_error(e)}"
-            return {"state": "error", "text": why}
-
-    def install_update(self) -> dict:
-        """Installed copy: download the new installer, check it, run it and close. Portable copy: open the download page."""
-        rel = self._release
-        if not rel:
-            return {"ok": False, "text": "No update to install."}
-        asset = rel.get("asset")
-        if not is_installed() or not asset:
-            os.startfile(rel["page"]) if os.name == "nt" else self._open(rel["page"])  # type: ignore[attr-defined]
-            return {"ok": True, "text": "The download page is open in your browser."}
-        try:
-            url = str(asset["browser_download_url"])
-            if not url.startswith(f"https://github.com/{UPDATE_REPO}/releases/download/"):
-                raise ValueError("unexpected download address")
-            dest = Path(tempfile.mkdtemp(prefix="flowlogoless_update_")) / "FlowlogolessSetup.exe"
-            digest = hashlib.sha256()
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "FlowlogolessDownloader"}), timeout=60) as r, open(dest, "wb") as f:
-                while chunk := r.read(1 << 20):
-                    f.write(chunk)
-                    digest.update(chunk)
-            if dest.stat().st_size != asset.get("size"):
-                raise ValueError("the download was incomplete")
-            if asset.get("digest") and asset["digest"] != "sha256:" + digest.hexdigest():
-                raise ValueError("the downloaded file failed its check")
-            # without this, the new app would think it is part of the old one that started the installer
-            env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
-            subprocess.Popen([str(dest), "/SILENT", "/CLOSEAPPLICATIONS"], env=env)
-            threading.Timer(1.0, self._window.destroy).start()
-            return {"ok": True, "text": "Installing the update…"}
-        except Exception as e:  # noqa: BLE001
-            self.log("ERROR", f"Update failed: {clean_error(e)}")
-            return {"ok": False, "text": f"Update failed: {clean_error(e)}"}
-
-    # ---- speed test --------------------------------------------------------
-    def speed_test(self) -> bool:
-        if self._speed_busy:
-            return False
-        self._speed_busy = True
-        self._speed_cancel.clear()
-        self._bg(self._speed_test)
-        return True
-
-    def speed_cancel(self) -> bool:
-        self._speed_cancel.set()
-        return True
-
-    def _measure(self, phase: str, seconds: float, workers: int) -> float:
-        """Run several transfers at once for a few seconds. Returns megabits per second."""
-        total, errors, lock = [0], [], threading.Lock()
-        stop = threading.Event()
-        blob = os.urandom(1_000_000) if phase == "up" else None
-
-        def add(n: int) -> None:
-            with lock:
-                total[0] += n
-
-        def work() -> None:
-            while not stop.is_set() and not self._speed_cancel.is_set():
-                try:
-                    url = f"{SPEED_URL}/__up" if blob else f"{SPEED_URL}/__down?bytes=25000000"
-                    req = urllib.request.Request(url, data=blob, headers={"User-Agent": "Mozilla/5.0"})
-                    with urllib.request.urlopen(req, timeout=10) as r:
-                        if blob:
-                            r.read()
-                            add(len(blob))
-                        else:
-                            while not stop.is_set() and not self._speed_cancel.is_set():
-                                chunk = r.read(65536)
-                                if not chunk:
-                                    break
-                                add(len(chunk))
-                except Exception as e:  # noqa: BLE001
-                    errors.append(e)
-                    stop.wait(0.5)
-
-        start = time.monotonic()
-        for _ in range(workers):
-            self._bg(work)
-        mbps = 0.0
-        while time.monotonic() - start < seconds and not self._speed_cancel.is_set():
-            time.sleep(0.25)
-            with lock:
-                got = total[0]
-            mbps = got * 8 / 1_000_000 / (time.monotonic() - start)
-            self._emit("speed", {"state": "running", "phase": phase, "mbps": round(mbps, 1),
-                                 "pct": min(100, int((time.monotonic() - start) / seconds * 100))})
-        stop.set()
-        if not total[0] and not self._speed_cancel.is_set():
-            raise OSError(clean_error(errors[-1]) if errors else "no data received")
-        return round(mbps, 1)
-
-    def _speed_test(self) -> None:
-        try:
-            self._emit("speed", {"state": "running", "phase": "ping", "pct": 0})
-            host = urllib.parse.urlparse(SPEED_URL)
-            times = []
-            for _ in range(5):
-                t = time.monotonic()
-                with socket.create_connection((host.hostname, host.port or 443), timeout=5):
-                    times.append((time.monotonic() - t) * 1000)
-            ping = round(sorted(times)[len(times) // 2])
-            self._emit("speed", {"state": "running", "phase": "ping", "ping": ping, "pct": 100})
-            down = self._measure("down", 8, 8)
-            up = None if self._speed_cancel.is_set() else self._measure("up", 6, 4)
-            if self._speed_cancel.is_set():
-                self._emit("speed", {"state": "cancelled"})
-                return
-            self.log("INFO", f"Speed test: {down} Mbps down, {up} Mbps up, {ping} ms ping")
-            self._emit("speed", {"state": "done", "ping": ping, "down": down, "up": up})
-        except Exception as e:  # noqa: BLE001
-            self.log("ERROR", f"Speed test failed: {clean_error(e)}")
-            self._emit("speed", {"state": "error", "text": f"Speed test failed: {clean_error(e)}"})
-        finally:
-            self._speed_busy = False
-
-    # ---- yt-dlp update -----------------------------------------------------
-    def update_ytdlp(self) -> None:
-        if FROZEN:
-            self._emit("toast", {"text": "This app has yt-dlp built in. If downloads stop working, get the newest build of Flowlogoless Downloader (it ships with an updated yt-dlp).", "kind": "info"})
-            return
-        self.log("INFO", "Updating yt-dlp…")
-        self._emit("update", {"state": "running"})
-
-        def work():
-            try:
-                r = subprocess.run([sys.executable, "-m", "pip", "install", "-U", "yt-dlp"], capture_output=True, text=True,
-                                   timeout=300, creationflags=NOWIN)
-                ok = r.returncode == 0
-                tail = (r.stdout if ok else r.stderr).strip().splitlines()[-1:] or [""]
-                msg = "Updated. Restart the app to use the new version." if ok else f"Update failed: {tail[0]}"
-            except Exception as e:  # noqa: BLE001
-                ok, msg = False, f"Update failed: {e}"
-            self.log("INFO" if ok else "ERROR", msg)
-            self._emit("update", {"state": "done" if ok else "error", "text": msg})
-
-        self._bg(work)
 
     # ---- window events -----------------------------------------------------
     def _on_closing(self) -> bool:
