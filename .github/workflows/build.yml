@@ -157,13 +157,13 @@ jobs:
           python -m PyInstaller --noconfirm --clean --onefile --windowed --name "Flowlogoless Downloader Setup" --distpath final-setup --collect-all webview --add-binary "installer/core-setup.exe;." --add-data "icon.ico;." --add-data "installer_web;installer_web" --icon icon.ico installer.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: flowlogoless-downloader-setup
           path: "final-setup/Flowlogoless Downloader Setup.exe"
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: flowlogoless-downloader-windows
           path: "Flowlogoless-Portable.zip"
