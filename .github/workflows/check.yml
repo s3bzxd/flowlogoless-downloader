@@ -1,0 +1,25 @@
+name: Check code
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Check Python
+        run: |
+          python -m compileall -q main.py installer.py flowlogoless
+          python -m pip install -r requirements.txt
+          python -c "import flowlogoless.app, installer"
+      - name: Check JavaScript
+        run: |
+          for f in flowlogoless/web/*.js installer_web/*.js; do node --check "$f"; done
