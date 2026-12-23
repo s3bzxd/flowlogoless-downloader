@@ -100,6 +100,7 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
         self._jobs: dict[str, Job] = {}
         self._cond = threading.Condition()
         self._running = 0
+        self._busy_urls: set[str] = set()   # one download per page at a time, so files never collide
         self._logs: list[dict] = []
         self._browsers: list[tuple[str, tuple]] = []
         self._default_browser = None
@@ -307,7 +308,12 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
         for i, e in enumerate(info.get("entries") or [], start=1):
             if not e:
                 continue
-            eu = e.get("url") or e.get("webpage_url")
+            if e.get("_type") in ("url", "url_transparent"):
+                eu = e.get("url")
+            else:  # a video that lives on the playlist page itself (e.g. Steam) has no link of its own
+                eu = e.get("webpage_url")
+                if eu in (info.get("webpage_url"), info.get("original_url")):
+                    eu = None  # it gets picked by its number instead
             if eu and not str(eu).startswith("http"):
                 eu = None
             out.append({"i": i, "title": e.get("title") or f"Video {i}",
@@ -389,6 +395,7 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
         job = Job(jid, spec)
         self._jobs[jid] = job
         self.log("INFO", f"Download started: {spec.get('title') or spec.get('url')}")
+        self.log("INFO", f"Link: {spec.get('url')} · playlist item: {spec.get('playlist_items') or 'not set'}")
         self._bg(self._job_thread, job)
         return True
 
@@ -403,12 +410,14 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
         with self._cond:
             if self._running >= self._par():
                 self._job_event(job.id, "waiting", text="Waiting for a free download slot…")
-            while self._running >= self._par() and not job.cancel.is_set() and not job.pause.is_set():
+            url = job.spec.get("url")
+            while (self._running >= self._par() or url in self._busy_urls) and not job.cancel.is_set() and not job.pause.is_set():
                 self._cond.wait(0.5)
             if job.cancel.is_set() or job.pause.is_set():
                 pass
             else:
                 self._running += 1
+                self._busy_urls.add(url)
         if job.cancel.is_set():
             job.state = "cancelled"
             self._job_event(job.id, "cancelled", text="Cancelled")
@@ -422,6 +431,7 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
         finally:
             with self._cond:
                 self._running -= 1
+                self._busy_urls.discard(url)
                 self._cond.notify_all()
 
     def _execute(self, job: Job) -> None:
