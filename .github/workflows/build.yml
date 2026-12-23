@@ -28,6 +28,7 @@ jobs:
           Invoke-WebRequest https://github.com/yt-dlp/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip -OutFile ffmpeg.zip
           Expand-Archive ffmpeg.zip ffmpeg-temp
           Copy-Item (Get-ChildItem ffmpeg-temp -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName ffmpeg.exe
+          Copy-Item (Get-ChildItem ffmpeg-temp -Recurse -Filter ffprobe.exe | Select-Object -First 1).FullName ffprobe.exe
 
       - name: Set the version and update address
         shell: pwsh
@@ -43,7 +44,10 @@ jobs:
         run: |
           python flowlogoless_downloader.py --make-icon icon.ico
           $deno = python -c "import deno; print(deno.find_deno_bin())"
-          python -m PyInstaller --noconfirm --clean --onefile --windowed --name "Flowlogoless Downloader" --collect-all yt_dlp --collect-all webview --add-binary "ffmpeg.exe;." --add-binary "$deno;." --icon icon.ico flowlogoless_downloader.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name "Flowlogoless Downloader" --collect-all yt_dlp --collect-all webview --add-binary "ffmpeg.exe;." --add-binary "ffprobe.exe;." --add-binary "$deno;." --icon icon.ico flowlogoless_downloader.py
+          # the installed version keeps the tools as separate files in Extras, so this exe leaves them out
+          Copy-Item $deno deno.exe
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --name "Flowlogoless Downloader" --distpath dist-setup --collect-all yt_dlp --collect-all webview --icon icon.ico flowlogoless_downloader.py
 
       - name: Make the installer
         shell: pwsh
@@ -70,8 +74,15 @@ jobs:
           [Tasks]
           Name: "desktopicon"; Description: "Create a desktop shortcut"
 
+          [InstallDelete]
+          ; the copy an earlier version put in Extras
+          Type: files; Name: "{app}\Extras\Flowlogoless Downloader.exe"
+
           [Files]
-          Source: "dist\Flowlogoless Downloader.exe"; DestDir: "{app}"; Flags: ignoreversion
+          Source: "dist-setup\Flowlogoless Downloader.exe"; DestDir: "{app}"; Flags: ignoreversion
+          Source: "ffmpeg.exe"; DestDir: "{app}\Extras"; Flags: ignoreversion
+          Source: "ffprobe.exe"; DestDir: "{app}\Extras"; Flags: ignoreversion
+          Source: "deno.exe"; DestDir: "{app}\Extras"; Flags: ignoreversion
 
           [Icons]
           Name: "{group}\Flowlogoless Downloader"; Filename: "{app}\Flowlogoless Downloader.exe"
