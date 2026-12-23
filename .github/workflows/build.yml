@@ -37,10 +37,26 @@ jobs:
 
       - name: Set the version and update address
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $f = "flowlogoless/config.py"
           $t = Get-Content $f -Raw -Encoding utf8
-          $t = $t.Replace('APP_VERSION = "2.0"', 'APP_VERSION = "2.0.${{ github.run_number }}"')
+          $start = [regex]::Match($t, 'APP_VERSION = "([^"]+)"').Groups[1].Value
+          if (-not $start) { throw "APP_VERSION not found" }
+          # next number = highest published release + 1; each part goes 0-9 (0.0.9 -> 0.1.0)
+          $n = [int]($start -replace '\.', '')
+          $tags = gh release list --limit 200 --json tagName --jq '.[].tagName'
+          if ($LASTEXITCODE -ne 0) { throw "Couldn't read the releases" }
+          foreach ($tag in $tags) {
+            if ($tag -match '^v(\d)\.(\d)\.(\d)$') {
+              $next = [int]($Matches[1] + $Matches[2] + $Matches[3]) + 1
+              if ($next -gt $n) { $n = $next }
+            }
+          }
+          $v = "{0}.{1}.{2}" -f [math]::Floor($n / 100), ([math]::Floor($n / 10) % 10), ($n % 10)
+          $t = $t -replace 'APP_VERSION = "[^"]+"', "APP_VERSION = `"$v`""
+          "APP_VERSION=$v" >> $env:GITHUB_ENV
           $t = $t.Replace('UPDATE_REPO = ""', 'UPDATE_REPO = "${{ github.repository }}"')
           Set-Content $f $t -Encoding utf8 -NoNewline
 
@@ -124,7 +140,7 @@ jobs:
             Result := WizardSilent and (ExpandConstant('{param:NOLAUNCH|0}') = '0');
           end;
           '@ | Set-Content setup.iss
-          (Get-Content setup.iss).Replace("AppVersion=2.0", "AppVersion=2.0.${{ github.run_number }}") | Set-Content setup.iss
+          (Get-Content setup.iss).Replace("AppVersion=2.0", "AppVersion=$env:APP_VERSION") | Set-Content setup.iss
           & $iscc setup.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -152,4 +168,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v2.0.${{ github.run_number }}" "final-setup/Flowlogoless Downloader Setup.exe" "dist/Flowlogoless Downloader.exe" --title "Version 2.0.${{ github.run_number }}" --notes "New build" --latest
+          gh release create "v$env:APP_VERSION" "final-setup/Flowlogoless Downloader Setup.exe" "dist/Flowlogoless Downloader.exe" --title "Alpha $env:APP_VERSION" --notes "New build" --latest
