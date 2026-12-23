@@ -628,6 +628,7 @@ DEFAULT_SETTINGS = {
     "subs": False,
     "parallel": 3,
     "turbo": False,
+    "keys": {},  # keyboard shortcuts the person changed
     "fmt": {"container": "MP4", "vcodec": "Auto", "acodec": "Auto", "quality": "Best", "audio_only": False},
 }
 
@@ -782,7 +783,7 @@ class Api:
             s["browser"] = self._default_browser
         return {
             "app_version": APP_VERSION, "ytdlp": getattr(yt_dlp.version, "__version__", "?"),
-            "ffmpeg": HAS_FFMPEG, "frozen": FROZEN, "settings": s,
+            "ffmpeg": HAS_FFMPEG, "frozen": FROZEN, "installed": is_installed(), "settings": s,
             "browsers": [c[0] for c in self._browsers],
             "lists": self._store.data["lists"], "logs": self._logs[-1500:],
         }
@@ -1343,6 +1344,17 @@ class Api:
         finally:
             self._conv_proc = None
             self._conv_busy = False
+
+    def uninstall_app(self) -> dict:
+        """Open the uninstall window that Setup.exe put next to the app."""
+        tool = Path(sys.executable).parent / "Uninstall.exe"
+        if not is_installed() or not tool.is_file():
+            return {"ok": False, "text": "Uninstall is only available in the installed app. A portable .exe can simply be deleted."}
+        try:
+            subprocess.Popen([str(tool)], env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
+        except OSError as e:
+            return {"ok": False, "text": f"Couldn't open the uninstaller: {e}"}
+        return {"ok": True}
 
     # ---- app updates (from this app's GitHub releases) ----------------------
     def check_app_update(self) -> dict:
@@ -2229,10 +2241,16 @@ UI_HTML = r"""<!doctype html>
     <div class="row srow"><div>Embed thumbnail and metadata<small>Adds the cover picture and tags (needs ffmpeg)</small></div><button class="sw" id="s-embed" type="button" aria-pressed="true" aria-label="Embed thumbnail and metadata"><span class="track"></span></button></div>
   </div>
   <div class="card sgrp">
+    <div class="label">KEYBOARD SHORTCUTS</div>
+    <div id="keys"></div>
+    <div class="row srow"><div><small>Click a shortcut, then press the new keys. Esc cancels, Backspace removes it.</small></div><button class="btn-s" id="keys-reset" type="button">Reset to default</button></div>
+  </div>
+  <div class="card sgrp">
     <div class="label">ABOUT</div>
     <div class="row srow"><div>Flowlogoless Downloader<small id="ab-app">Early build, so things may change</small><small id="ab-up" style="color:var(--green)"></small></div><button class="btn-s" id="ab-check" type="button">Check for updates</button></div>
     <div class="row srow"><div>yt-dlp<small id="ab-yt">Version unknown</small></div><button class="btn-s" id="ab-upd" type="button">Update yt-dlp</button></div>
     <div class="row srow"><div>ffmpeg<small id="ab-ff">Checking…</small></div></div>
+    <div class="row srow"><div>Uninstall<small id="ab-un">Remove the app from this PC</small></div><button class="btn-s" id="ab-uninstall" type="button" style="color:var(--red)">Uninstall…</button></div>
   </div>
 </div></section>
 <div class="app" id="app">
@@ -2407,7 +2425,6 @@ const typing = e => /INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.i
 addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === "F11") { e.preventDefault(); toggleFs(); }
-  else if ((e.key === "f" || e.key === "F") && !typing(e)) toggleFs();
 });
 
 /* ---------- menu drawer and pages ---------- */
@@ -2579,7 +2596,6 @@ function checkLink() {
   call("check_link", url, isOn(elist) && isListUrl(url), my);
 }
 urlIn.addEventListener("input", () => { syncList(); clearTimeout(debounce); debounce = setTimeout(checkLink, 650); });
-urlIn.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); $("dlbtn").click(); } });
 addEventListener("paste", e => {
   if (typing(e) || currentView) return;
   const t = ((e.clipboardData || window.clipboardData).getData("text") || "").trim();
@@ -3076,6 +3092,60 @@ $("lg-clear").onclick = () => { LOGS = []; call("clear_logs"); drawLogs(); };
 $("lg-copy").onclick = () => { const b = $("lg-copy"); copyText(LOGS.map(r => `${r.t}  ${r.l}  ${r.m}`).join("\n"), () => { b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1200); }); };
 
 /* =====================================================================
+   KEYBOARD SHORTCUTS AND UNINSTALL
+   ===================================================================== */
+const ACTIONS = [
+  ["download", "Download", "Enter", () => $("dlbtn").click()],
+  ["fullscreen", "Fullscreen", "F", toggleFs],
+  ["back", "Back", "Alt+ArrowLeft", () => $("nav-back").click()],
+  ["forward", "Forward", "Alt+ArrowRight", () => $("nav-fwd").click()],
+  ["settings", "Open Settings", "Ctrl+,", () => [...drawer.querySelectorAll("a")].pop().click()],
+  ["folder", "Open download folder", "Ctrl+O", () => $("set-open").click()],
+];
+let recording = null;
+const keyOf = id => { const k = (S.settings.keys || {})[id]; return k !== undefined ? k : ACTIONS.find(a => a[0] === id)[2]; };
+function combo(e) {
+  if (["Control", "Alt", "Shift", "Meta", "AltGraph"].includes(e.key)) return "";
+  const k = e.key === " " ? "Space" : e.key.length === 1 ? e.key.toUpperCase() : e.key;
+  return (e.ctrlKey ? "Ctrl+" : "") + (e.altKey ? "Alt+" : "") + (e.shiftKey ? "Shift+" : "") + k;
+}
+function drawKeys() {
+  const box = $("keys"); box.innerHTML = "";
+  ACTIONS.forEach(([id, label]) => {
+    const row = document.createElement("div"); row.className = "row srow";
+    const name = document.createElement("div"); name.textContent = label;
+    const b = document.createElement("button"); b.type = "button"; b.className = "btn-s";
+    b.textContent = recording === id ? "Press keys…" : keyOf(id).replace("Arrow", "") || "Not set";
+    b.onclick = () => { recording = id; drawKeys(); };
+    row.append(name, b); box.append(row);
+  });
+}
+addEventListener("keydown", e => {
+  if (recording) {                       // choosing a new shortcut
+    e.preventDefault(); e.stopImmediatePropagation();
+    const c = e.key === "Escape" ? null : e.key === "Backspace" ? "" : combo(e);
+    if (c === "" && e.key !== "Backspace") return;                    // only Ctrl/Alt/Shift so far
+    if (c === "Tab" || c === "F11") { toast("That key is reserved.", "warn"); return; }
+    if (c !== null) {
+      const keys = { ...(S.settings.keys || {}) };
+      if (c) ACTIONS.forEach(a => { if (a[0] !== recording && keyOf(a[0]) === c) keys[a[0]] = ""; });   // one key, one action
+      keys[recording] = c; saveSettings({ keys });
+    }
+    recording = null; drawKeys(); return;
+  }
+  const c = combo(e); if (!c || e.repeat) return;
+  const act = ACTIONS.find(a => keyOf(a[0]) === c); if (!act) return;
+  const plain = !e.ctrlKey && !e.altKey;
+  if (plain && typing(e) && !(act[0] === "download" && e.target === urlIn && c === "Enter")) return;   // let people type
+  if ((c === "Enter" || c === "Space") && /BUTTON|^A$/.test(e.target.tagName)) return;               // that key presses the button
+  if (act[0] === "download" && currentView) return;                   // only on the Download page
+  e.preventDefault(); act[3]();
+}, true);
+$("keys-reset").onclick = () => { recording = null; saveSettings({ keys: {} }); drawKeys(); };
+document.addEventListener("click", e => { if (recording && !e.composedPath().includes($("keys"))) { recording = null; drawKeys(); } });
+$("ab-uninstall").onclick = async () => { const r = await call("uninstall_app"); if (r && !r.ok) toast(r.text, "warn"); };
+
+/* =====================================================================
    APP UPDATES
    ===================================================================== */
 let upState = null;   // the newer version found, if any
@@ -3171,7 +3241,7 @@ async function boot(api, demo) {
   const d = await call("init");
   if (d) {
     S.settings = { ...S.settings, ...d.settings, fmt: { ...S.settings.fmt, ...(d.settings.fmt || {}) } };
-    S.ytdlp = d.ytdlp; S.frozen = d.frozen; S.browsers = d.browsers || []; S.appVersion = d.app_version;
+    S.ytdlp = d.ytdlp; S.frozen = d.frozen; if (!d.installed) $("ab-un").textContent = "Only for the installed app. A portable .exe can just be deleted"; S.browsers = d.browsers || []; S.appVersion = d.app_version;
     S.lists = { history: { Videos: [], Audio: [], Playlists: [], ...(d.lists.history || {}) }, saved: d.lists.saved || [], plhist: d.lists.plhist || [] };
     LOGS = d.logs || [];
     setFfmpeg(!!d.ffmpeg);
@@ -3182,7 +3252,7 @@ async function boot(api, demo) {
   setSwitch(esubs, !!s.subs); setSwitch(eaudio, !!f.audio_only); setAudioOnly(!!f.audio_only);
   setSwitch(login, !!s.login); setSwitch($("s-notify"), s.notify !== false); setSwitch($("s-over"), !!s.overwrite); setSwitch($("s-turbo"), !!s.turbo); setSwitch($("s-embed"), s.embed !== false);
   $("s-par").value = String(s.parallel || 3);
-  syncBrowser(); refreshAbout(); drawPlh(); drawHist(); drawSaved(); drawLogs(); renderAll(); setCount(); renderPl();
+  syncBrowser(); refreshAbout(); drawKeys(); drawPlh(); drawHist(); drawSaved(); drawLogs(); renderAll(); setCount(); renderPl();
   if (!DEMO) checkUpdate(false);
   if (DEMO) toast("Preview mode: this is the design with sample data. Open the app to download for real.", "info");
 }
@@ -3240,7 +3310,7 @@ function demoApi() {
     async cancel(id) { clearInterval(timers[id]); emit("job", { id, state: "cancelled" }); return true; },
     async convert(spec) { let p = 0; emit("conv", { state: "running", pct: 0, text: "0%" }); timers.cv = setInterval(() => { p += 9; if (p >= 100) { clearInterval(timers.cv); emit("conv", { state: "done", pct: 100, path: "", text: "Saved demo (converted)." + spec.fmt.toLowerCase() }); } else emit("conv", { state: "running", pct: p, text: p + "%" }); }, 250); },
     async conv_cancel() { clearInterval(timers.cv); emit("conv", { state: "cancelled", text: "Cancelled" }); return true; },
-    async speed_test() { emit("speed", { state: "done", ping: 18, down: 94.2, up: 21.5 }); return true; }, async speed_cancel() { return true; },
+    async uninstall_app() { return { ok: false, text: "Preview mode: this opens the uninstaller in the real app." }; }, async speed_test() { emit("speed", { state: "done", ping: 18, down: 94.2, up: 21.5 }); return true; }, async speed_cancel() { return true; },
     async update_ytdlp() { emit("update", { state: "running" }); setTimeout(() => emit("update", { state: "done", text: "Preview mode: nothing was changed." }), 900); },
   };
 }

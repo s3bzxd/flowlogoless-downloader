@@ -1,16 +1,21 @@
-"""The Flowlogoless Downloader setup window.
+"""The Flowlogoless Downloader setup and uninstall windows.
 
 It only draws the screen. The actual installing is done by core-setup.exe (made with Inno Setup and packed
 inside this file), which also provides the uninstaller. Started with /SILENT (an in-app update), no window
 is shown and the arguments go straight to the core installer.
+
+Built a second time without core-setup.exe, this same file is Uninstall.exe.
 """
 from __future__ import annotations
 
 import base64
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
+import time
 from pathlib import Path
 
 APP = "Flowlogoless Downloader"
@@ -77,6 +82,42 @@ class Bridge:
     def finish(self, launch: bool) -> None:
         if launch and self._folder:
             subprocess.Popen([os.path.join(self._folder, f"{APP}.exe")], env=ENV)
+        threading.Timer(0.1, self._window.destroy).start()
+
+
+class Remover:
+    """What the uninstall page can call."""
+
+    def __init__(self, folder: str):
+        self._folder = Path(folder)
+        self._window = None
+        self._busy = False
+
+    def uninstall(self, wipe: bool) -> dict:
+        unins = self._folder / "unins000.exe"
+        if not unins.is_file():
+            return {"ok": False, "text": "The uninstall files are missing. Run Setup again, then uninstall."}
+        self._busy = True
+        try:
+            if os.name == "nt":  # close the app first, or its files can't be removed
+                subprocess.run(["taskkill", "/f", "/t", "/im", f"{APP}.exe"], capture_output=True,
+                               creationflags=subprocess.CREATE_NO_WINDOW)
+            code = subprocess.run([str(unins), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], env=ENV).returncode
+            for _ in range(60):  # the uninstaller finishes from a temporary copy of itself
+                if not unins.exists():
+                    break
+                time.sleep(0.5)
+            if code or unins.exists():
+                return {"ok": False, "text": "Uninstall didn't finish. Close the app and try again."}
+            if wipe:
+                shutil.rmtree(Path(os.environ.get("APPDATA") or Path.home()) / "FlowlogolessDownloader", ignore_errors=True)
+        except OSError as e:
+            return {"ok": False, "text": f"Uninstall failed: {e}"}
+        finally:
+            self._busy = False
+        return {"ok": True}
+
+    def finish(self) -> None:
         threading.Timer(0.1, self._window.destroy).start()
 
 
@@ -147,6 +188,31 @@ $("go").onclick = async () => {
 </script></body></html>"""
 
 
+def uninstall_page() -> str:
+    """The setup page with the uninstall controls swapped in."""
+    html = page()
+    html = html.replace("Alpha · Setup", "Alpha · Uninstall")
+    a, b = html.index('<div class="in opt" style="--i:1">'), html.index('<div id="ok"')
+    html = html[:a] + '''<div class="in opt" style="--i:1"><div class="label">REMOVE FROM THIS PC</div>
+<p style="font-size:13.5px">This removes the app and its shortcuts. Files you downloaded stay where they are.</p></div>
+<div class="in opt" style="--i:2"><label><input type="checkbox" id="wipe">Also delete my settings and history</label></div>
+''' + html[b:]
+    html = html.replace("Ready to go", "Uninstalled").replace(">Install</button>", ">Uninstall</button>")
+    a, b = html.index("<script>"), html.index("</script>")
+    return html[:a] + '''<script>
+const $ = id => document.getElementById(id);
+let done = false;
+$("go").onclick = async () => {
+  if (done) return pywebview.api.finish();
+  $("go").disabled = $("wipe").disabled = true; $("bar").style.visibility = "visible"; $("msg").className = ""; $("msg").textContent = "Removing…";
+  const r = await pywebview.api.uninstall($("wipe").checked);
+  $("go").disabled = false;
+  if (r.ok) { done = true; document.body.classList.add("done"); $("bar").className = "done"; $("msg").textContent = "Thanks for trying it."; $("go").textContent = "Close"; }
+  else { $("wipe").disabled = false; $("bar").style.visibility = "hidden"; $("msg").className = "err"; $("msg").textContent = r.text; }
+};
+''' + html[b:]
+
+
 def page() -> str:
     icon = HERE / "icon.ico"
     data = base64.b64encode(icon.read_bytes()).decode("ascii") if icon.is_file() else ""
@@ -170,9 +236,20 @@ def dark_title_bar(window) -> None:
 def main() -> None:
     if any(a.upper() in ("/SILENT", "/VERYSILENT") for a in sys.argv[1:]):  # in-app update
         sys.exit(subprocess.run([str(CORE), *sys.argv[1:]], env=ENV).returncode)
+    removing = not CORE.is_file()  # this copy is Uninstall.exe
+    if removing and "--from" not in sys.argv and getattr(sys, "frozen", False):
+        # run from a temporary copy, so the app folder (and this file) can be deleted
+        copy = Path(tempfile.mkdtemp(prefix="flowlogoless_uninstall_")) / "Uninstall.exe"
+        shutil.copy2(sys.executable, copy)
+        subprocess.Popen([str(copy), "--from", str(Path(sys.executable).parent)], env=ENV)
+        return
     import webview
-    bridge = Bridge()
-    bridge._window = webview.create_window(f"{APP} Setup", html=page(), js_api=bridge, width=560, height=540,
+    if removing:
+        folder = sys.argv[sys.argv.index("--from") + 1] if "--from" in sys.argv else str(HERE)
+        bridge, title, html = Remover(folder), f"Uninstall {APP}", uninstall_page()
+    else:
+        bridge, title, html = Bridge(), f"{APP} Setup", page()
+    bridge._window = webview.create_window(title, html=html, js_api=bridge, width=560, height=540,
                                            resizable=False, background_color="#07090E")
     bridge._window.events.shown += lambda: dark_title_bar(bridge._window)
     bridge._window.events.closing += lambda: not bridge._busy  # no closing halfway through

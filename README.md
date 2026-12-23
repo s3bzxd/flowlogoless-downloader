@@ -22,7 +22,7 @@ Windows 10 / 11 · Alpha
 - **Download queue** with pause, resume and cancel
 - **Converter** for your own files (MP4, MKV, WebM, MP3)
 - **History, saved links, logs and a speed test**
-- **Update notice** inside the app when a new version is released
+- **Update check** in Settings when a new version is released
 
 ## Install
 
@@ -46,12 +46,16 @@ In **Settings**, turn on **Use my browser login** and pick a browser signed in t
 
 ## Shortcuts
 
+Change them in **Settings → Keyboard shortcuts**.
+
 | Key | Action |
 | --- | --- |
 | `Enter` | Download |
-| `C` | Open or close the menu |
 | `F` / `F11` | Fullscreen |
-| `Esc` | Leave fullscreen or close the menu |
+| `Alt` + `←` / `→` | Back / forward |
+| `Ctrl` + `,` | Settings |
+| `Ctrl` + `O` | Open download folder |
+| `Esc` | Leave fullscreen |
 
 ## Build it yourself
 
