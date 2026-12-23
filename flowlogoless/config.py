@@ -32,7 +32,7 @@ import urllib.request
 from pathlib import Path
 
 APP_TITLE = "Flowlogoless Downloader"
-APP_VERSION = "2.0"
+APP_VERSION = "0.0.2"  # change this for each new release
 UPDATE_REPO = ""  # "owner/name" on GitHub; the GitHub build fills this and the version number in
 FROZEN = getattr(sys, "frozen", False)  # True when running as a packaged .exe/.app
 SPEED_URL = "https://speed.cloudflare.com"  # used by the Speed Test page
