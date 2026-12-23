@@ -34,6 +34,7 @@ import os
 import queue
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -94,7 +95,7 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
         self._clients: list[queue.Queue] = []
         self._clients_lock = threading.Lock()
         self._token = secrets.token_urlsafe(24)
-        self._updir = Path(tempfile.gettempdir()) / "flowlogoless_uploads"
+        self._updir = Path(tempfile.gettempdir()) / f"flowlogoless_uploads_{os.getpid()}"
         self._store = Store()
         self._jobs: dict[str, Job] = {}
         self._cond = threading.Condition()
@@ -612,6 +613,10 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
     def _on_closing(self) -> bool:
         for job in list(self._jobs.values()):
             job.cancel.set()
-        self._conv_cancel.set()
+        self.conv_cancel()
+        deadline = time.monotonic() + 5  # let the converter remove its unfinished file
+        while self._conv_busy and time.monotonic() < deadline:
+            time.sleep(0.05)
+        shutil.rmtree(self._updir, ignore_errors=True)
         self._store.save()
         return True

@@ -14,6 +14,7 @@ import json
 import os
 import queue
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -303,9 +304,11 @@ def make_handler(api: Api, page: str, port: int):
             n = int(self.headers.get("Content-Length") or 0)
             try:
                 if u.path == "/upload":  # a file dropped on the Converter
-                    name = safe_name(urllib.parse.parse_qs(u.query).get("name", ["file"])[0], 80)
+                    raw = Path(urllib.parse.parse_qs(u.query).get("name", ["file"])[0])
+                    ext = safe_name(raw.suffix, 10) if raw.suffix else ""
+                    name = safe_name(raw.stem, 80) + (f".{ext.lstrip('.')}" if ext else "")
                     api._updir.mkdir(parents=True, exist_ok=True)
-                    dest = api._updir / f"{int(time.time())}_{name}"
+                    dest = Path(tempfile.mkdtemp(dir=api._updir)) / name
                     with open(dest, "wb") as f:
                         left = n
                         while left > 0:

@@ -8,6 +8,7 @@ from pathlib import Path
 import base64
 import re
 import subprocess
+import tempfile
 import time
 
 
@@ -101,9 +102,10 @@ class ConverterMixin:
                 dur = int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3])
         except Exception:  # noqa: BLE001
             pass
+        errlog = tempfile.TemporaryFile()
         try:
             proc = subprocess.Popen([FFMPEG_PATH, "-y", "-v", "error", "-nostats", "-progress", "pipe:1", "-i", str(src), *args, str(out)],
-                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, creationflags=NOWIN)
+                                    stdout=subprocess.PIPE, stderr=errlog, text=True, creationflags=NOWIN)
             self._conv_proc = proc
             last = 0.0
             for line in proc.stdout or []:
@@ -113,8 +115,9 @@ class ConverterMixin:
                     if time.monotonic() - last > 0.25:
                         last = time.monotonic()
                         self._emit("conv", {"state": "running", "pct": round(pct, 1), "text": f"{int(pct)}%"})
-            err = (proc.stderr.read() if proc.stderr else "").strip()
             proc.wait()
+            errlog.seek(0)
+            err = errlog.read().decode("utf-8", "replace").strip()
             if self._conv_cancel.is_set():
                 try:
                     out.unlink()
@@ -140,5 +143,6 @@ class ConverterMixin:
             self.log("ERROR", f"Conversion failed: {clean_error(e)}")
             self._emit("conv", {"state": "error", "text": f"Conversion failed: {clean_error(e)}"})
         finally:
+            errlog.close()
             self._conv_proc = None
             self._conv_busy = False
