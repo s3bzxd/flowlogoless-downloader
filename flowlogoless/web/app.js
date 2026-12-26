@@ -433,7 +433,7 @@ EV.job = p => {
       it.state = "waiting"; it.st.textContent = p.text || "Waiting…"; break;
     case "running": {
       if (it.state === "pausing" || it.state === "cancelling") break;
-      if (it.state !== "running") { it.state = "running"; it.el.classList.remove("paused", "queued"); }
+      if (it.state !== "running") { it.state = "running"; it.el.classList.remove("paused", "queued"); setPz(it, "❚❚", "Pause"); }
       if (p.pct != null) { it.pct = p.pct; bar.style.width = p.pct + "%"; }
       bar.classList.toggle("busy", !!p.busy);
       const bits = [p.busy ? "" : Math.round(it.pct) + "%", mbs(p.speed), p.eta != null ? mmss(p.eta) + " left" : ""].filter(Boolean);
@@ -888,6 +888,7 @@ $("br-again").onclick = () => checkBrowsers(true);
 function syncBrowser() { const on = isOn(login); brRow.hidden = !on; info.classList.toggle("on", on); if (on) checkBrowsers(false); }
 bindSwitch(login, false, on => { saveSettings({ login: on }); syncBrowser(); if (urlIn.value.trim()) checkLink(); });
 
+bindSwitch($("s-tray"), true, on => saveSettings({ tray: on }));
 bindSwitch($("s-turbo"), false, on => saveSettings({ turbo: on }));
 bindSwitch($("s-notify"), true, on => saveSettings({ notify: on }));
 bindSwitch($("s-over"), false, on => saveSettings({ overwrite: on }));
@@ -924,7 +925,7 @@ async function boot(api, demo) {
   segCont.set(f.container, true); segVc.set(f.vcodec, true); segAc.set(f.acodec, true); segQ.set(f.quality, true);
   $("dir").value = s.folder || ""; $("set-dir").textContent = s.folder || "Where finished files are saved";
   setSwitch(esubs, !!s.subs); setSwitch(eaudio, !!f.audio_only); setAudioOnly(!!f.audio_only);
-  setSwitch(login, !!s.login); setSwitch($("s-notify"), s.notify !== false); setSwitch($("s-over"), !!s.overwrite); setSwitch($("s-turbo"), !!s.turbo); setSwitch($("s-embed"), s.embed !== false);
+  setSwitch(login, !!s.login); setSwitch($("s-notify"), s.notify !== false); setSwitch($("s-over"), !!s.overwrite); setSwitch($("s-turbo"), !!s.turbo); setSwitch($("s-tray"), s.tray !== false); setSwitch($("s-embed"), s.embed !== false);
   $("s-par").value = String(s.parallel || 3);
   syncBrowser(); refreshAbout(); drawKeys(); drawPlh(); drawHist(); drawSaved(); drawLogs(); renderAll(); setCount(); renderPl();
   if (!DEMO) { checkUpdate(false); setInterval(() => checkUpdate(false), 60 * 60 * 1000); }   // at start, then hourly
