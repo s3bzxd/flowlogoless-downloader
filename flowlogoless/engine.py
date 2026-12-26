@@ -11,6 +11,7 @@ from .config import Image
 from .config import Paused
 from .config import RETRY_STRATEGIES
 from .config import yt_dlp
+from .estimate import estimate
 from .helpers import _ANSI
 from .helpers import best_height
 from .helpers import clean_error
@@ -122,6 +123,7 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
         self._conv_pct = None
         self._done = self._failed = 0
         self._closing = False
+        self._info = (None, None)   # the last link looked up, for the size estimate
         self._scan_browsers()
         self._restore()
         self.log("INFO", "App started")
@@ -376,6 +378,7 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
                         "sub": f"Playlist · {n} video{'s' if n != 1 else ''}", "vids": [], "auds": []}
                 self.log("INFO", f"Found {n} video{'s' if n != 1 else ''}")
             else:
+                self._info = (rid, info)
                 vids, auds = describe_tracks(info)
                 for r in vids + auds:
                     r.pop("sort", None)
@@ -399,6 +402,16 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
             msg = clean_error(e)
             self.log("ERROR", f"Couldn't read that link: {msg}")
             self._emit("link", {"rid": rid, "state": "error", "title": "Couldn't read that link", "sub": msg})
+
+    def estimate_size(self, rid: int, spec: dict) -> str:
+        """Size of the current link with these choices."""
+        got, info = self._info
+        if got != rid:
+            return ""
+        try:
+            return estimate(info, dict(spec or {}), self._settings())
+        except Exception:  # noqa: BLE001  (no matching format: just show nothing)
+            return ""
 
     def load_playlist(self, url: str, rid: int) -> None:
         self._bg(self._load_playlist, url, rid)
