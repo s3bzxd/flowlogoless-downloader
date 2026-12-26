@@ -75,7 +75,7 @@ class UpdaterMixin:
             # without this, the new app would think it is part of the old one that started the installer
             env = {**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}
             subprocess.Popen([str(dest), "/SILENT", "/CLOSEAPPLICATIONS"], env=env)
-            threading.Timer(1.0, self._window.destroy).start()
+            threading.Timer(1.0, self.quit).start()
             return {"ok": True, "text": "Installing the update…"}
         except Exception as e:  # noqa: BLE001
             self.log("ERROR", f"Update failed: {clean_error(e)}")

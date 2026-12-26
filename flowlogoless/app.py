@@ -6,6 +6,7 @@ from .config import _fatal
 from .engine import Api
 from .helpers import safe_name
 from .store import config_dir
+from .tray import Tray
 from PIL import Image
 import base64
 import ctypes
@@ -234,6 +235,31 @@ def _paint_title_bar(window) -> None:
         pass
 
 
+def _let_windows_close(window) -> None:
+    """Shutting down, signing out or an installer must really close the app, not just hide it."""
+    if os.name != "nt":
+        return
+    try:
+        def closing(_sender, args):
+            if int(args.CloseReason) != 3:  # 3 = the person (or the app itself) closed it
+                args.Cancel = False
+        window.native.FormClosing += closing
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _already_running() -> bool:
+    """If a copy is already open (maybe only in the tray), bring up its window instead."""
+    try:
+        port, token = (config_dir() / "running").read_text("utf-8").split()
+        req = urllib.request.Request(f"http://127.0.0.1:{int(port)}/api/show_window", data=b"[]", headers={"X-Token": token})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # never via a proxy
+        with opener.open(req, timeout=2) as r:
+            return r.read() == b"true"
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def make_handler(api: Api, page: str, port: int):
     host_ok = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
@@ -342,6 +368,8 @@ def main() -> None:
         make_icon(sys.argv[i + 1] if len(sys.argv) > i + 1 else "icon.ico")
         return
     _enable_dpi_awareness()
+    if _already_running():
+        return
     try:
         import webview
     except ImportError:
@@ -353,16 +381,29 @@ def main() -> None:
     server.RequestHandlerClass = make_handler(api, (WEB / "index.html").read_text("utf-8"), port)
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        config_dir().mkdir(parents=True, exist_ok=True)
+        (config_dir() / "running").write_text(f"{port} {api._token}", "utf-8")
+    except OSError:
+        pass
 
     api._window = webview.create_window(APP_TITLE, f"http://127.0.0.1:{port}/?k={api._token}", width=1280, height=780,
                                         min_size=(900, 560), background_color="#07090E", text_select=True)
     api._window.events.shown += lambda: _paint_title_bar(api._window)
+    api._window.events.shown += lambda: _let_windows_close(api._window)
+    api._window.events.minimized += lambda: setattr(api, "_minimized", True)
+    api._window.events.restored += lambda: setattr(api, "_minimized", False)
+    tray = Tray(api, LOGO_PNG)
+    if tray.start():
+        api._tray = tray
+    api._window.events.closing += api._close_requested
     try:
         # "edgechromium" stops Windows from silently falling back to the old Internet Explorer engine
         webview.start(gui="edgechromium" if os.name == "nt" else None)
     except Exception as e:  # noqa: BLE001
         _fatal(APP_TITLE, "The app window could not be created.\n\nOn Windows, install the free "
                           f"\"Microsoft Edge WebView2 Runtime\" and try again.\n\n{e}")
+    tray.stop()
     api._on_closing()  # the window was closed
     os._exit(0)
 

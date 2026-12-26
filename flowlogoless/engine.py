@@ -114,6 +114,13 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
         self._release = None
         self._fullscreen = False
         self._window = None  # the native app window, set in main()
+        self._tray = None
+        self._quitting = False
+        self._minimized = False
+        self._hidden = False
+        self._stats: dict[str, dict] = {}   # latest progress of each job, for the tray icon
+        self._conv_pct = None
+        self._done = self._failed = 0
         self._scan_browsers()
         self.log("INFO", "App started")
         self.log("INFO", "ffmpeg ready · MP3 and HD enabled" if HAS_FFMPEG else "ffmpeg not found · MP3 and HD disabled")
@@ -121,6 +128,10 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
     # ---- plumbing --------------------------------------------------------
     def _emit(self, name: str, payload=None) -> None:
         """Send an event to every open window (it arrives in the page as flowEvent(name, payload))."""
+        if name == "conv":
+            self._conv_pct = payload.get("pct", 0) if payload.get("state") == "running" else None
+            if payload.get("state") == "done":
+                self._tell(payload.get("text") or "Conversion finished")
         msg = json.dumps({"n": name, "p": payload})
         with self._clients_lock:
             for q in self._clients:
@@ -405,7 +416,65 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
         return int(self._settings().get("parallel") or 3)
 
     def _job_event(self, jid: str, state: str, **kw) -> None:
+        self._track(jid, state, kw)
         self._emit("job", {"id": jid, "state": state, **kw})
+
+    def _track(self, jid: str, state: str, kw: dict) -> None:
+        job = self._jobs.get(jid)
+        if not job:
+            return  # thumbnails are over in a moment
+        title = job.spec.get("title") or job.spec.get("url") or "Download"
+        if state in ("running", "waiting", "paused"):
+            old = self._stats.get(jid, {})
+            self._stats[jid] = {"state": state, "title": title, "pct": kw.get("pct", old.get("pct", 0)),
+                                "speed": kw.get("speed"), "eta": kw.get("eta")}
+            return
+        self._stats.pop(jid, None)
+        if state == "done":
+            self._done += 1
+            self._tell(f"Finished: {title}")
+        elif state == "error":
+            self._failed += 1
+            self._tell(f"Failed: {title}")
+
+    def _progress(self) -> tuple:
+        return dict(self._stats), self._conv_pct, self._done, self._failed
+
+    def _tell(self, text: str) -> None:
+        """A Windows notification, only while the window is out of sight."""
+        if self._tray and self._hidden and self._settings().get("notify"):
+            self._tray.notify(text)
+
+    # ---- tray ---------------------------------------------------------------
+    def show_window(self) -> bool:
+        if not self._window:
+            return False
+        self._hidden = False
+        self._window.show()
+        if self._minimized:
+            self._window.restore()
+        return True
+
+    def pause_all(self) -> None:
+        for jid in list(self._jobs):
+            self.pause(jid)
+
+    def resume_all(self) -> None:
+        for jid in list(self._jobs):
+            self.resume(jid)
+
+    def quit(self) -> None:
+        self._quitting = True
+        self._window.destroy()
+
+    def _close_requested(self):
+        """The window's X button. Returning False keeps the app running."""
+        if self._quitting or not self._tray or not self._settings().get("tray"):
+            return None
+        self._hidden = True
+        threading.Timer(0.05, self._window.hide).start()  # hiding from inside this event would freeze
+        self._tell("Still running here. Right-click the icon to quit.")
+        return False
 
     def _job_thread(self, job: Job) -> None:
         job.state = "waiting"

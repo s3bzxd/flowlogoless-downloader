@@ -35,6 +35,7 @@ DEFAULT_SETTINGS = {
     "subs": False,
     "parallel": 3,
     "turbo": False,
+    "tray": True,  # closing the window keeps the app running next to the clock
     "keys": {},  # keyboard shortcuts the person changed
     "fmt": {"container": "MP4", "vcodec": "Auto", "acodec": "Auto", "quality": "Best", "audio_only": False},
 }
