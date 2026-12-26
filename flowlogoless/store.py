@@ -46,13 +46,16 @@ class Store:
         self.file = path or (config_dir() / "settings.json")
         self.lock = threading.Lock()
         self.data = {"settings": json.loads(json.dumps(DEFAULT_SETTINGS)),
-                     "lists": {"history": {"Videos": [], "Audio": [], "Playlists": []}, "saved": [], "plhist": []}}
+                     "lists": {"history": {"Videos": [], "Audio": [], "Playlists": []}, "saved": [], "plhist": []},
+                     "unfinished": {}}   # downloads to bring back after a restart
         try:
             raw = json.loads(self.file.read_text("utf-8"))
             s = raw.get("settings") or {}
             fmt = {**self.data["settings"]["fmt"], **(s.get("fmt") or {})}
             self.data["settings"].update({k: v for k, v in s.items() if k in DEFAULT_SETTINGS})
             self.data["settings"]["fmt"] = fmt
+            if isinstance(raw.get("unfinished"), dict):
+                self.data["unfinished"] = raw["unfinished"]
             lists = raw.get("lists") or {}
             for k in self.data["lists"]:
                 if k in lists:

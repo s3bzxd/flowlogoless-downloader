@@ -121,9 +121,39 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
         self._stats: dict[str, dict] = {}   # latest progress of each job, for the tray icon
         self._conv_pct = None
         self._done = self._failed = 0
+        self._closing = False
         self._scan_browsers()
+        self._restore()
         self.log("INFO", "App started")
         self.log("INFO", "ffmpeg ready · MP3 and HD enabled" if HAS_FFMPEG else "ffmpeg not found · MP3 and HD disabled")
+
+    # ---- unfinished downloads ---------------------------------------------
+    def _restore(self) -> None:
+        """Bring back what wasn't finished last time, paused, so nothing starts by itself."""
+        for jid, entry in list(self._store.data["unfinished"].items()):
+            try:
+                job = Job(jid, {**entry["spec"], "resumed": True})
+                job.state, job.pct = "paused", float(entry.get("pct") or 0)
+            except (KeyError, TypeError, ValueError):
+                self._store.data["unfinished"].pop(jid, None)
+                continue
+            self._jobs[jid] = job
+            self._stats[jid] = {"state": "paused", "title": job.spec.get("title") or "Download", "pct": job.pct}
+
+    def _remember(self, jid: str, state: str) -> None:
+        """Keep the saved list in step with a job, so it survives quitting, a crash or a shutdown."""
+        job = self._jobs.get(jid)
+        if not job or self._closing:  # closing cancels the threads, but the downloads are still wanted
+            return
+        saved = self._store.data["unfinished"]
+        with self._store.lock:
+            if state in ("done", "cancelled", "error"):
+                changed = saved.pop(jid, None) is not None
+            else:
+                changed = jid not in saved or state == "paused"
+                saved[jid] = {"spec": job.spec, "pct": job.pct}
+        if changed:
+            self._store.save()
 
     # ---- plumbing --------------------------------------------------------
     def _emit(self, name: str, payload=None) -> None:
@@ -180,6 +210,7 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
             "ffmpeg": HAS_FFMPEG, "frozen": FROZEN, "installed": is_installed(), "settings": s,
             "browsers": [c[0] for c in self._browsers],
             "lists": self._store.data["lists"], "logs": self._logs[-1500:],
+            "unfinished": [{"id": j.id, "spec": j.spec, "pct": j.pct} for j in self._jobs.values() if j.state == "paused"],
         }
 
     def scan_browsers(self) -> dict:
@@ -407,6 +438,7 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
             return True
         job = Job(jid, spec)
         self._jobs[jid] = job
+        self._remember(jid, "waiting")
         self.log("INFO", f"Download started: {spec.get('title') or spec.get('url')}")
         self.log("INFO", f"Link: {spec.get('url')} · playlist item: {spec.get('playlist_items') or 'not set'}")
         self._bg(self._job_thread, job)
@@ -417,6 +449,7 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
 
     def _job_event(self, jid: str, state: str, **kw) -> None:
         self._track(jid, state, kw)
+        self._remember(jid, state)
         self._emit("job", {"id": jid, "state": state, **kw})
 
     def _track(self, jid: str, state: str, kw: dict) -> None:
@@ -700,6 +733,11 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
 
     # ---- window events -----------------------------------------------------
     def _on_closing(self) -> bool:
+        with self._store.lock:  # note how far each one got
+            for jid, entry in self._store.data["unfinished"].items():
+                if jid in self._jobs:
+                    entry["pct"] = self._jobs[jid].pct
+        self._closing = True
         for job in list(self._jobs.values()):
             job.cancel.set()
         self.conv_cancel()

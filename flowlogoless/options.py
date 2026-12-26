@@ -42,7 +42,7 @@ def build_options(spec: dict, *, settings: dict, cookies, hook, pp_hook, logger,
         opts["ffmpeg_location"] = FFMPEG_PATH
     if cookies:
         opts["cookiesfrombrowser"] = tuple(cookies)
-    if settings.get("overwrite"):
+    if settings.get("overwrite") and not spec.get("resumed"):  # resuming keeps what is there
         opts["overwrites"] = True
     if settings.get("turbo"):  # "Maximum speed" in Settings
         opts.update({"concurrent_fragment_downloads": 16,  # many pieces at once
