@@ -37,7 +37,7 @@ const S = {
 };
 let LOGS = [];
 let saveT;
-const saveSettings = patch => { const { fmt, ...rest } = patch; Object.assign(S.settings, rest); if (fmt) S.settings.fmt = { ...S.settings.fmt, ...fmt }; call("set_settings", patch); };
+const saveSettings = patch => { const { fmt, ...rest } = patch; Object.assign(S.settings, rest); if (fmt) S.settings.fmt = { ...S.settings.fmt, ...fmt }; call("set_settings", patch); if (fmt) updSize(); };
 const setFmt = (k, v) => saveSettings({ fmt: { [k]: v } });
 const saveLists = () => { clearTimeout(saveT); saveT = setTimeout(() => call("set_lists", S.lists), 150); };
 
@@ -232,6 +232,7 @@ function updateCount() {
 function onTrackChange() {
   if (pageRows.length) setSwitch(elist, pageRows.every(c => c.checked));
   updateCount(); if (!metapop.hidden) renderMeta();
+  updSize();
 }
 $("surbtn").onclick = () => { audRows.forEach(c => { if (!c.disabled && +c.dataset.rank >= 2) c.checked = true; }); onTrackChange(); };
 
@@ -241,7 +242,19 @@ function setTracks(o) {
 }
 tog.onclick = () => setTracks(tog.getAttribute("aria-expanded") !== "true");
 
-function renderAll() { renderStrip(); renderTracks(); if (!metapop.hidden) renderMeta(); }
+function renderAll() { renderStrip(); renderTracks(); if (!metapop.hidden) renderMeta(); updSize(); }
+
+/* size of the download with the current choices, next to the + button */
+let sizeT, sizeRun = 0;
+function updSize() {
+  const el = $("vsize"), run = ++sizeRun;
+  clearTimeout(sizeT);
+  if (!L || L.state !== "ready" || L.playlist) { el.textContent = ""; return; }
+  sizeT = setTimeout(async () => {
+    const text = await call("estimate_size", rid, specFor({ url: urlIn.value.trim(), title: L.title, exact: true }));
+    if (run === sizeRun) el.textContent = text || "Size unknown";
+  }, 150);
+}
 
 function syncList() {
   const u = urlIn.value, steam = steamMatch(u), isList = isListUrl(u);
@@ -986,6 +999,7 @@ function demoApi() {
       } else emit("link", { rid: id, state: "ready", playlist: false, n: 1, entries: [], title: "Avengers: Doomsday | Final Trailer | In Theaters December 18", uploader: "Marvel Entertainment", best: "4K", dur: "3:15", sub: "Marvel Entertainment · up to 4K available", vids: VIDS, auds: AUDS, thumb_url: "x" });
       emit("thumb", { rid: id, data: thumb });
     },
+    async estimate_size(id, spec) { return spec.audio_only ? "4.6 MB · 0.2 Mbps" : ({ "360p": "18 MB · 0.8 Mbps", "720p": "52 MB · 2.2 Mbps", "1080p": "96 MB · 4.1 Mbps" }[spec.quality] || "410 MB · 17.6 Mbps"); },
     async load_playlist(url, id) {
       await sleep(500);
       emit("playlist", { rid: id, state: "ready", title: "Demo playlist", entries: Array.from({ length: 8 }, (_, i) => ({ i: i + 1, title: "Demo video " + (i + 1), dur: "2:4" + i, url: "https://example.com/v" + i })) });
