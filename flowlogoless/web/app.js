@@ -321,7 +321,11 @@ function setMeta(o) { if (o) renderMeta(); metapop.hidden = !o; metabtn.setAttri
 metabtn.onclick = e => { e.stopPropagation(); setMeta(metapop.hidden); };
 metapop.onclick = e => e.stopPropagation();
 addEventListener("click", e => { if (!e.target.closest(".tbody")) setMeta(false); });   // ticking tracks keeps it open so you see the numbers change
-addEventListener("keydown", e => { if (e.key === "Escape") setMeta(false); });
+addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if (!metapop.hidden) setMeta(false);                 // first Esc closes the popover
+  else if (window.__FLOW__) call("leave_fullscreen");  // the app window (browsers do this themselves)
+});
 
 /* =====================================================================
    DOWNLOAD QUEUE
