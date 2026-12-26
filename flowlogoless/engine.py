@@ -54,6 +54,7 @@ class YdlLogger:
 
     def __init__(self, api: "Api"):
         self._api = api
+        self.errors: list[str] = []   # kept because playlist downloads carry on past a failed video
 
     def _line(self, msg: str, level: str):
         msg = _ANSI.sub("", str(msg)).rstrip()
@@ -71,6 +72,7 @@ class YdlLogger:
         self._line(msg, "WARN")
 
     def error(self, msg):
+        self.errors.append(clean_error(msg))
         self._line(msg, "ERROR")
 
 
@@ -446,10 +448,11 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
                 job.stage = 0
                 self._job_event(job.id, "running", pct=0, text=f"Retrying ({n}/{total}) · trying the {label}")
                 self.log("WARN", f"Blocked by the site. Retrying with the {label}…")
+            logger = YdlLogger(self)
             try:
                 opts = build_options(spec, settings=self._settings(), cookies=self._cookies(),
                                      hook=lambda d: self._hook(job, d), pp_hook=lambda d: self._pp(job, d),
-                                     logger=YdlLogger(self), warn=lambda m: self.log("WARN", m))
+                                     logger=logger, warn=lambda m: self.log("WARN", m))
                 opts.update(extra)
                 with yt_dlp.YoutubeDL(opts) as ydl:
                     if n > 1:
@@ -459,6 +462,13 @@ class Api(ConverterMixin, SpeedTestMixin, UpdaterMixin):
                             pass
                     info = ydl.extract_info(spec["url"], download=True)
                 job.path = final_path(info) or job.path
+                if logger.errors:  # some videos failed and yt-dlp skipped over them
+                    count = len(logger.errors)
+                    last_err = next((m for m in logger.errors if "403" in m or "Forbidden" in m), logger.errors[-1])
+                    if "403" in last_err or "Forbidden" in last_err:
+                        continue  # try the next method; finished files are skipped
+                    self._fail(job, f"{count} video{'s' if count != 1 else ''} failed: {last_err}")
+                    return
                 if spec.get("quality") == "1080p+" and not spec.get("audio_only") and not spec.get("video_ids") \
                         and info and info.get("_type") != "playlist":
                     got = info.get("requested_formats") or [info]

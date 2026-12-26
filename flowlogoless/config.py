@@ -129,9 +129,9 @@ RETRY_STRATEGIES: list[tuple[str, dict]] = [
 ]
 
 
-class Cancelled(Exception):
+class Cancelled(yt_dlp.utils.DownloadCancelled):
     """Raised inside a progress hook to abort the current download."""
 
 
-class Paused(Exception):
+class Paused(yt_dlp.utils.DownloadCancelled):
     """Raised inside a progress hook to stop a download that the user paused (it resumes later)."""
