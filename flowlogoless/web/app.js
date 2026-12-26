@@ -497,6 +497,16 @@ $("tbtn").onclick = () => {
   startItem(it);
 };
 
+// downloads left over from last time come back paused
+function restoreItem(u) {
+  if (byId[u.id]) return;
+  const it = buildItem(u.spec, "paused", u.spec.thumb_url);
+  delete byId[it.id]; it.id = u.id; byId[it.id] = it;
+  it.pct = u.pct || 0; it.bar.style.width = it.pct + "%";
+  setPz(it, "▶", "Resume"); it.pz.hidden = false;
+  it.st.textContent = `Paused at ${Math.round(it.pct)}%`;
+}
+
 /* save-to folder */
 $("browse").onclick = async () => {
   const d = await call("pick_folder", $("dir").value.trim());
@@ -919,6 +929,7 @@ async function boot(api, demo) {
     S.ytdlp = d.ytdlp; S.frozen = d.frozen; if (!d.installed) $("ab-un").textContent = "Only for the installed app. A portable .exe can just be deleted"; S.browsers = d.browsers || []; S.appVersion = d.app_version;
     S.lists = { history: { Videos: [], Audio: [], Playlists: [], ...(d.lists.history || {}) }, saved: d.lists.saved || [], plhist: d.lists.plhist || [] };
     LOGS = d.logs || [];
+    (d.unfinished || []).forEach(restoreItem);
     setFfmpeg(!!d.ffmpeg);
   }
   const s = S.settings, f = s.fmt;
