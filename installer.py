@@ -41,7 +41,7 @@ def default_dir() -> str:
 
 def core_args(folder: str, desktop: bool, startup: bool) -> list[str]:
     tasks = ",".join(name for name, on in (("desktopicon", desktop), ("startup", startup)) if on)
-    return [str(CORE), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS",
+    return [str(CORE), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/FORCECLOSEAPPLICATIONS",
             "/NOLAUNCH=1", f"/DIR={folder}", f"/TASKS={tasks}"]
 
 

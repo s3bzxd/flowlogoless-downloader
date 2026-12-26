@@ -1,4 +1,5 @@
 yt-dlp[default]
 pillow
 pywebview>=6
+pystray
 deno
