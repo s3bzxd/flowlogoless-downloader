@@ -24,7 +24,7 @@ jobs:
       - name: Install tools
         run: |
           python -m pip install -U pip
-          python -m pip install -U pyinstaller pillow "pywebview>=6" deno
+          python -m pip install -U pyinstaller pillow "pywebview>=6" pystray deno
           python -m pip install -U --pre "yt-dlp[default]"
 
       - name: Download ffmpeg
@@ -67,12 +67,12 @@ jobs:
         run: |
           python main.py --make-icon icon.ico
           $deno = python -c "import deno; print(deno.find_deno_bin())"
-          python -m PyInstaller --noconfirm --clean --onedir --windowed --name "Flowlogoless Downloader" --collect-all yt_dlp --collect-all webview --add-data "flowlogoless/web;flowlogoless/web" --add-binary "ffbin/*;." --add-binary "$deno;." --icon icon.ico main.py
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --name "Flowlogoless Downloader" --collect-all yt_dlp --collect-all webview --hidden-import pystray._win32 --add-data "flowlogoless/web;flowlogoless/web" --add-binary "ffbin/*;." --add-binary "$deno;." --icon icon.ico main.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path "dist/Flowlogoless Downloader" -DestinationPath "Flowlogoless-Portable.zip" -Force
           # the installed version keeps the tools as separate files in Extras, so this exe leaves them out
           Copy-Item $deno deno.exe
-          python -m PyInstaller --noconfirm --clean --onedir --windowed --name "Flowlogoless Downloader" --distpath dist-setup --add-data "flowlogoless/web;flowlogoless/web" --collect-all yt_dlp --collect-all webview --icon icon.ico main.py
+          python -m PyInstaller --noconfirm --clean --onedir --windowed --name "Flowlogoless Downloader" --distpath dist-setup --add-data "flowlogoless/web;flowlogoless/web" --collect-all yt_dlp --collect-all webview --hidden-import pystray._win32 --icon icon.ico main.py
 
       - name: Build the uninstall window
         shell: pwsh
